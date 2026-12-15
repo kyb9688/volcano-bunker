@@ -7,10 +7,10 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "typecheck": "tsc",
-    "verify:step1": "node src/Debug/runStep1Verifier.ts",
     "check:arch": "node scripts/check-architecture.mjs",
-    "check": "tsc && node scripts/check-architecture.mjs && node src/Debug/runStep1Verifier.ts",
-    "preview": "vite preview"
+    "check": "tsc && node scripts/check-architecture.mjs && node src/Debug/runVerifiers.ts",
+    "preview": "vite preview",
+    "verify": "node src/Debug/runVerifiers.ts"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",

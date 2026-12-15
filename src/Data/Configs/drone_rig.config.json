@@ -1,0 +1,53 @@
+{
+  "rigStage": 1,
+  "eyeHeightMeters": 0.8,
+  "eyeHeightRange": [0.7, 0.9],
+  "collider": {
+    "capsuleHalfHeight": 0.25,
+    "capsuleRadius": 0.28,
+    "maxStepHeight": 0.18,
+    "maxSlopeAngleDeg": 38,
+    "skinOffset": 0.01,
+    "snapToGroundDistance": 0.22,
+    "autostepMinWidth": 0.12
+  },
+  "movement": {
+    "baseMaxSpeed": 5.2,
+    "accelLambda": 14.0,
+    "decelLambda": 18.0,
+    "gravity": -19.62
+  },
+  "camera": {
+    "fovDeg": 72,
+    "mouseSensitivity": 0.0022,
+    "minPitchDeg": -48,
+    "maxPitchDeg": 62,
+    "verticalDampingLambda": 12.0,
+    "hoverBobFrequencyHz": 1.6,
+    "hoverBobAmplitudeMeters": 0.008,
+    "viewmodelFovDeg": 60
+  },
+  "viewmodel": {
+    "swayPosAmount": 0.014,
+    "swayRotAmount": 0.035,
+    "swayDampingLambda": 10.0,
+    "recoilRecoveryLambda": 16.0,
+    "swayReferenceTurnRateRadPerSec": 4.0,
+    "punchDistance": 0.07,
+    "kickbackDistance": 0.028,
+    "shatterRecoilScale": 1.6,
+    "tierBlendLambda": 18.0
+  },
+  "fpv": {
+    "vignetteStrength": 0.42,
+    "scanlineOpacity": 0.045,
+    "scanlineDensity": 0.33,
+    "heatDistortionAmplitude": 0.0065,
+    "effectResponseLambda": 3.0,
+    "warningPulseHz": 1.4,
+    "strikeRangeMinMeters": 1.5,
+    "strikeRangeMaxMeters": 2.2,
+    "compassSpanDeg": 120
+  },
+  "gaugeWarningRatio": 0.2
+}

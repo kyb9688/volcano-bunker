@@ -22,88 +22,11 @@ import { CargoHold } from '../Data/Models/CargoHold.ts';
 import { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
 import { resolveEmergencyReturn, resolveNormalReturn } from '../Data/Models/SortieRecovery.ts';
 
-export interface CheckResult {
-  readonly name: string;
-  readonly pass: boolean;
-  readonly detail: string;
-}
+import { CaptureLogger, TestCase, buildReport, finishTest as finish, mulberry32 } from './VerifierKit.ts';
+import type { TestResult, VerificationReport } from './VerifierKit.ts';
 
-export interface TestResult {
-  readonly id: 'A' | 'B' | 'C' | 'D';
-  readonly title: string;
-  readonly pass: boolean;
-  readonly checks: readonly CheckResult[];
-}
+export type Step1Report = VerificationReport;
 
-export interface Step1Report {
-  readonly pass: boolean;
-  readonly tests: readonly TestResult[];
-  readonly text: string;
-}
-
-/** 경고·오류를 모아 두는 로거 (차단 경고가 실제로 남았는지 검사하는 데 쓴다). */
-class CaptureLogger implements ILogger {
-  readonly warnings: string[] = [];
-  readonly errors: string[] = [];
-  info(): void {}
-  warn(...args: unknown[]): void {
-    this.warnings.push(args.map(String).join(' '));
-  }
-  error(...args: unknown[]): void {
-    this.errors.push(args.map(String).join(' '));
-  }
-}
-
-class TestCase {
-  readonly checks: CheckResult[] = [];
-
-  check(name: string, pass: boolean, detail = ''): void {
-    this.checks.push({ name, pass, detail });
-  }
-
-  equal(name: string, actual: unknown, expected: unknown): void {
-    const pass = Object.is(actual, expected);
-    this.check(name, pass, pass ? `= ${String(actual)}` : `기대 ${String(expected)}, 실제 ${String(actual)}`);
-  }
-
-  near(name: string, actual: number, expected: number, tolerance = 1e-9): void {
-    const pass = Math.abs(actual - expected) <= tolerance;
-    this.check(name, pass, pass ? `≈ ${actual}` : `기대 ${expected}, 실제 ${actual}`);
-  }
-
-  throws(name: string, fn: () => unknown): void {
-    try {
-      fn();
-      this.check(name, false, '예외가 나야 하는데 통과함');
-    } catch (error) {
-      this.check(name, true, `예외: ${(error as Error).message}`);
-    }
-  }
-
-  run(name: string, fn: () => void): void {
-    try {
-      fn();
-    } catch (error) {
-      this.check(`${name} (실행)`, false, `예상치 못한 예외: ${(error as Error).stack ?? String(error)}`);
-    }
-  }
-}
-
-function finish(id: TestResult['id'], title: string, test: TestCase): TestResult {
-  return { id, title, pass: test.checks.length > 0 && test.checks.every((c) => c.pass), checks: test.checks };
-}
-
-/** 결정적 의사난수 (매 실행 같은 입력). */
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // ───────────────────────────── 테스트 A ─────────────────────────────
 function testStateWhitelist(): TestResult {
@@ -421,24 +344,7 @@ function testEventBus(): TestResult {
   return finish('D', '이벤트 버스 발행·구독', t);
 }
 
-function formatReport(tests: readonly TestResult[]): string {
-  const lines: string[] = ['===== Step 1 Architecture Verifier ====='];
-  for (const test of tests) {
-    lines.push(`[${test.pass ? 'PASS' : 'FAIL'}] 테스트 ${test.id}: ${test.title} (${test.checks.filter((c) => c.pass).length}/${test.checks.length})`);
-    for (const check of test.checks) {
-      lines.push(`   ${check.pass ? 'ok  ' : 'FAIL'} ${check.name}${check.detail ? ` — ${check.detail}` : ''}`);
-    }
-  }
-  const pass = tests.every((test) => test.pass);
-  lines.push(`===== 결과: ${pass ? 'ALL PASS' : 'FAIL'} (${tests.filter((x) => x.pass).length}/${tests.length}) =====`);
-  return lines.join('\n');
-}
-
 export function runStep1Verification(output: Pick<ILogger, 'info' | 'error'> = console): Step1Report {
   const tests = [testStateWhitelist(), testEmergencyPartProtection(), testFormulas(), testEventBus()];
-  const pass = tests.every((test) => test.pass);
-  const text = formatReport(tests);
-  if (pass) output.info(text);
-  else output.error(text);
-  return { pass, tests, text };
+  return buildReport('Step 1 Architecture Verifier', tests, output);
 }

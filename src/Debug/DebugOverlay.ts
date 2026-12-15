@@ -1,9 +1,9 @@
-import type { Step1Report } from './Step1ArchitectureVerifier.ts';
+import type { VerificationReport } from './VerifierKit.ts';
 
 /** 검증 결과를 화면 구석에 보여 주는 개발용 오버레이 (게임 UI 아님). `~` 키로 접고 편다. */
-export function showVerifierOverlay(report: Step1Report): HTMLElement {
+export function showVerifierOverlay(report: VerificationReport): HTMLElement {
   const panel = document.createElement('pre');
-  panel.id = 'step1-verifier';
+  panel.id = 'verifier-overlay';
   panel.textContent = report.text;
   Object.assign(panel.style, {
     position: 'fixed',

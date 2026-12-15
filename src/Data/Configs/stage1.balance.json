@@ -65,11 +65,11 @@
     {
       "id": "MoveSpeed",
       "displayName": "이동 속도",
-      "effectKey": "Speed",
-      "effectFormula": { "kind": "linearMultiplier", "baseValue": 3.2, "factorPerLevel": 0.08 },
+      "effectKey": "SpeedMultiplier",
+      "effectFormula": { "kind": "linearMultiplier", "baseValue": 1.0, "factorPerLevel": 0.08 },
       "costs": [{ "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 7, "growthRate": 1.45 } }],
       "provisional": true,
-      "provisionalNote": "BaseSpeed 3.2 m/s, 비용 임시값. factor 0.08은 명세값."
+      "provisionalNote": "Speed(lv) = 기체 baseMaxSpeed(drone_rig 5.2m/s) * 이 배율. factor 0.08은 명세값, 비용 임시값."
     },
     {
       "id": "PartScannerRange",

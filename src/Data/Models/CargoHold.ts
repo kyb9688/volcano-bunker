@@ -89,6 +89,11 @@ export class CargoHold {
     return snapshot;
   }
 
+  /** 현재 적재 상태를 다시 발행한다 (화면이 새로 구독했을 때 첫 값 동기화용). */
+  announce(): void {
+    this.publish();
+  }
+
   private publish(): void {
     this.bus.publish('CargoUpdated', { currentLoad: this.currentLoad, maxCapacity: this.capacity });
   }

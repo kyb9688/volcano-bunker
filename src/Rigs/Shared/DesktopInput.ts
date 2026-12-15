@@ -1,0 +1,84 @@
+/**
+ * PC 키보드·마우스 입력. 게임 로직을 직접 알지 못하고, 넘겨받은 콜백만 부른다.
+ * - Pointer Lock API: 캔버스 클릭으로 잠그고, 잠긴 동안의 movementX/Y를 시선 입력으로 넘긴다.
+ * - WASD / 방향키: 앞뒤·좌우 축(−1~1)으로 모아 넘긴다.
+ */
+export interface DesktopInputHandlers {
+  onLook(movementX: number, movementY: number): void;
+  onMove(forward: number, right: number): void;
+  onPrimary?(event: MouseEvent): void;
+  onKey?(event: KeyboardEvent): void;
+  onPointerLockChange?(locked: boolean): void;
+}
+
+/** 브라우저가 첫 잠금 직후 보내는 비정상적으로 큰 이동값을 걸러내는 한계(픽셀). */
+const MAX_POINTER_DELTA = 300;
+
+export class DesktopInput {
+  private readonly canvas: HTMLElement;
+  private readonly handlers: DesktopInputHandlers;
+  private readonly pressed = new Set<string>();
+  private readonly listeners: Array<[EventTarget, string, EventListener]> = [];
+
+  constructor(canvas: HTMLElement, handlers: DesktopInputHandlers) {
+    this.canvas = canvas;
+    this.handlers = handlers;
+    this.listen(document, 'mousemove', (e) => {
+      const m = e as MouseEvent;
+      if (!this.isLocked) return;
+      if (Math.abs(m.movementX) > MAX_POINTER_DELTA || Math.abs(m.movementY) > MAX_POINTER_DELTA) return;
+      this.handlers.onLook(m.movementX, m.movementY);
+    });
+    this.listen(canvas, 'mousedown', (e) => {
+      const m = e as MouseEvent;
+      if (m.button === 0 && this.isLocked) this.handlers.onPrimary?.(m);
+    });
+    this.listen(document, 'pointerlockchange', () => {
+      if (!this.isLocked) this.pressed.clear();
+      this.emitMove();
+      this.handlers.onPointerLockChange?.(this.isLocked);
+    });
+    this.listen(window, 'keydown', (e) => {
+      const k = e as KeyboardEvent;
+      if (k.repeat) return;
+      this.pressed.add(k.code);
+      this.emitMove();
+      this.handlers.onKey?.(k);
+    });
+    this.listen(window, 'keyup', (e) => {
+      this.pressed.delete((e as KeyboardEvent).code);
+      this.emitMove();
+    });
+    this.listen(window, 'blur', () => {
+      this.pressed.clear();
+      this.emitMove();
+    });
+  }
+
+  get isLocked(): boolean {
+    return document.pointerLockElement === this.canvas;
+  }
+
+  requestLock(): void {
+    if (!this.isLocked) void this.canvas.requestPointerLock();
+  }
+
+  releaseLock(): void {
+    if (this.isLocked) document.exitPointerLock();
+  }
+
+  dispose(): void {
+    for (const [target, type, listener] of this.listeners.splice(0)) target.removeEventListener(type, listener);
+  }
+
+  private emitMove(): void {
+    const axis = (pos: string[], neg: string[]) =>
+      (pos.some((c) => this.pressed.has(c)) ? 1 : 0) - (neg.some((c) => this.pressed.has(c)) ? 1 : 0);
+    this.handlers.onMove(axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']), axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']));
+  }
+
+  private listen(target: EventTarget, type: string, listener: EventListener): void {
+    target.addEventListener(type, listener);
+    this.listeners.push([target, type, listener]);
+  }
+}

@@ -39,6 +39,14 @@ export interface GaugeStateEvent {
   readonly max: number;
   readonly isWarning: boolean;
   readonly isDepleted: boolean;
+  /** Step 2 추가(선택): 연속 타격 열 부하 비율 0~1. HUD 열부하 바 표시용. */
+  readonly heatLoadRatio?: number;
+}
+
+/** Step 2 추가: 드론이 다른 열기 구역에 들어갔을 때. FPV 열기 왜곡 강도의 입력. */
+export interface ZoneHeatChangedEvent {
+  readonly zoneId: string;
+  readonly heatMultiplier: number;
 }
 
 export interface UpgradeLevelChangedEvent {
@@ -62,6 +70,7 @@ export interface GameEventMap {
   GaugeState: GaugeStateEvent;
   UpgradeLevelChanged: UpgradeLevelChangedEvent;
   RecoveryBinChanged: RecoveryBinChangedEvent;
+  ZoneHeatChanged: ZoneHeatChangedEvent;
 }
 
 export type GameEventKey = keyof GameEventMap;
