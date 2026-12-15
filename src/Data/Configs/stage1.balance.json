@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "recovery": {
+    "emergencyLossRatio": 0.35,
+    "decontaminationDurationSec": 1.5
+  },
+  "gauge": {
+    "warningThresholdRatio": 0.2
+  },
+  "zones": [
+    { "id": "Zone1A", "displayName": "화산재 외곽", "startDistanceM": 0, "endDistanceM": 45, "heatMultiplier": 1.0 },
+    { "id": "Zone1B", "displayName": "매몰 도로·변전 초입", "startDistanceM": 45, "endDistanceM": 100, "heatMultiplier": 1.6 },
+    { "id": "Zone1C", "displayName": "심층 열기 균열 초입", "startDistanceM": 100, "endDistanceM": 160, "heatMultiplier": 2.5 }
+  ],
+  "upgrades": [
+    {
+      "id": "ChiselPower",
+      "displayName": "치즐 타격력",
+      "effectKey": "Damage",
+      "effectFormula": { "kind": "linearMultiplier", "baseValue": 10, "factorPerLevel": 0.35 },
+      "costs": [{ "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 8, "growthRate": 1.45 } }],
+      "visualTierLevels": [1, 4, 7],
+      "provisional": true,
+      "provisionalNote": "BaseDamage, baseCost, growthRate 임시값. factor 0.35와 Tier 레벨 4/7은 명세값."
+    },
+    {
+      "id": "ChiselAttackSpeed",
+      "displayName": "치즐 타격 속도",
+      "effectKey": "HitsPerSec",
+      "effectFormula": { "kind": "linearMultiplier", "baseValue": 2.2, "factorPerLevel": 0.12 },
+      "costs": [{ "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 10, "growthRate": 1.5 } }],
+      "provisional": true,
+      "provisionalNote": "BaseHitsPerSec 2.2(명세 초당 2~3회 안), 비용 임시값. factor 0.12는 명세값."
+    },
+    {
+      "id": "DroneBatteryMax",
+      "displayName": "드론 배터리 용량",
+      "effectKey": "MaxGauge",
+      "effectFormula": { "kind": "linearMultiplier", "baseValue": 100, "factorPerLevel": 0.28 },
+      "costs": [{ "currency": "ThermalCell", "formula": { "kind": "exponentialCost", "baseCost": 6, "growthRate": 1.5 } }],
+      "provisional": true,
+      "provisionalNote": "BaseGauge 100, 비용 임시값. factor 0.28은 명세값."
+    },
+    {
+      "id": "ThermalCooling",
+      "displayName": "열 저항·냉각",
+      "effectKey": "CoolingResistFactor",
+      "effectFormula": { "kind": "additiveStep", "baseValue": 0, "stepPerLevel": 0.25 },
+      "costs": [
+        { "currency": "ThermalCell", "formula": { "kind": "exponentialCost", "baseCost": 6, "growthRate": 1.55 } },
+        { "currency": "CoolantCartridge", "formula": { "kind": "exponentialCost", "baseCost": 2, "growthRate": 1.4 } }
+      ],
+      "provisional": true,
+      "provisionalNote": "효과 0.25*(lv-1)은 명세값, 비용 임시값."
+    },
+    {
+      "id": "CargoCapacity",
+      "displayName": "적재함 용량",
+      "effectKey": "MaxCargo",
+      "effectFormula": { "kind": "additiveStep", "baseValue": 20, "stepPerLevel": 6 },
+      "costs": [{ "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 6, "growthRate": 1.4 } }],
+      "provisional": true,
+      "provisionalNote": "BaseCargo 20, StepCargo 6, 비용 모두 임시값."
+    },
+    {
+      "id": "MoveSpeed",
+      "displayName": "이동 속도",
+      "effectKey": "Speed",
+      "effectFormula": { "kind": "linearMultiplier", "baseValue": 3.2, "factorPerLevel": 0.08 },
+      "costs": [{ "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 7, "growthRate": 1.45 } }],
+      "provisional": true,
+      "provisionalNote": "BaseSpeed 3.2 m/s, 비용 임시값. factor 0.08은 명세값."
+    },
+    {
+      "id": "PartScannerRange",
+      "displayName": "파츠 스캐너 범위",
+      "effectKey": "ScanRadius",
+      "effectFormula": { "kind": "additiveStep", "baseValue": 18, "stepPerLevel": 8 },
+      "costs": [{ "currency": "ThermalCell", "formula": { "kind": "exponentialCost", "baseCost": 5, "growthRate": 1.5 } }],
+      "provisional": true,
+      "provisionalNote": "BaseScanRadius 18m, StepRadius 8m, 비용 모두 임시값."
+    },
+    {
+      "id": "RefineryYield",
+      "displayName": "정제 효율",
+      "effectKey": "OutputMultiplier",
+      "effectFormula": { "kind": "linearMultiplier", "baseValue": 1, "factorPerLevel": 0.15 },
+      "costs": [
+        { "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 10, "growthRate": 1.5 } },
+        { "currency": "ThermalCell", "formula": { "kind": "exponentialCost", "baseCost": 5, "growthRate": 1.5 } }
+      ],
+      "provisional": true,
+      "provisionalNote": "효과 1+0.15*(lv-1)은 명세값, 비용 임시값."
+    }
+  ]
+}
