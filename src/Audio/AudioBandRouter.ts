@@ -34,6 +34,11 @@ export class AudioBandRouter {
     return this.band;
   }
 
+  /** 대역 체인의 입구 (첫 하이패스 단). 절차적 합성기가 직접 이어 붙일 때 쓴다. 잠금 해제 전에는 null. */
+  get inputNode(): AudioNode | null {
+    return this.highpasses[0] ?? this.lowpass;
+  }
+
   get isUnlocked(): boolean {
     return this.ctx !== null;
   }

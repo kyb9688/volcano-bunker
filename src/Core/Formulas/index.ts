@@ -1,3 +1,4 @@
 export * from './FormulaEvaluator.ts';
 export * from './FormulaDefinition.ts';
 export * from './Damping.ts';
+export * from './HarvestFormulas.ts';

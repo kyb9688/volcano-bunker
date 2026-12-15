@@ -4,6 +4,7 @@ import type { CameraAnchor, RigSpawnPose } from '../../Core/Contracts/CommonType
 import type { IPlayerRig } from '../../Core/Contracts/IPlayerRig.ts';
 import type { GameEventBus } from '../../Core/Events/EventBus.ts';
 import { evaluateDampingAlpha } from '../../Core/Formulas/Damping.ts';
+import { GROUPS_DRONE, QUERY_WORLD_AND_NODES } from '../../Core/Physics/CollisionGroups.ts';
 import type { DroneRigConfig } from '../../Data/Configs/DroneRigConfig.ts';
 import { RigStage } from '../../Data/Enums/index.ts';
 import { DroneCameraRig } from './DroneCameraRig.ts';
@@ -222,7 +223,8 @@ export class DroneRig implements IPlayerRig {
 
     // 4) 장애물에 부딪히고 미끄러지는 실제 이동량 계산
     const desired = { x: this.velocityXZ.x * dt, y: this.velocityY * dt, z: this.velocityXZ.y * dt };
-    this.controller.computeColliderMovement(this.collider, desired);
+    // 파쇄 파편은 드론 길을 막지 않는다: 지형·파괴 노드하고만 부딪히는 그룹으로 이동 계산
+    this.controller.computeColliderMovement(this.collider, desired, undefined, GROUPS_DRONE);
     const moved = this.controller.computedMovement();
     this.grounded = this.controller.computedGrounded();
     if (this.grounded && this.velocityY < 0) this.velocityY = 0;
@@ -279,7 +281,7 @@ export class DroneRig implements IPlayerRig {
     if (!this.grounded || !this.collider || !this.body) return fallback;
     const reach = this.centerToGround + this.config.collider.snapToGroundDistance;
     const ray = new this.rapier.Ray({ x: this.position.x, y: this.position.y, z: this.position.z }, { x: 0, y: -1, z: 0 });
-    const hit = this.world.castRay(ray, reach, true, undefined, undefined, this.collider, this.body);
+    const hit = this.world.castRay(ray, reach, true, undefined, QUERY_WORLD_AND_NODES, this.collider, this.body);
     // 단차 모서리에서 캡슐이 위 칸에 걸쳐 있으면 중심 광선은 아래 칸을 맞히므로 콜라이더 기준과 큰 쪽을 쓴다
     return hit ? Math.max(this.position.y - hit.timeOfImpact, fallback) : fallback;
   }
@@ -289,7 +291,10 @@ export class DroneRig implements IPlayerRig {
     const R = this.rapier;
     const c = this.config.collider;
     this.body = this.world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().lockRotations());
-    this.collider = this.world.createCollider(R.ColliderDesc.capsule(c.capsuleHalfHeight, c.capsuleRadius), this.body);
+    this.collider = this.world.createCollider(
+      R.ColliderDesc.capsule(c.capsuleHalfHeight, c.capsuleRadius).setCollisionGroups(GROUPS_DRONE).setSolverGroups(GROUPS_DRONE),
+      this.body,
+    );
     const controller = this.world.createCharacterController(c.skinOffset);
     controller.setUp({ x: 0, y: 1, z: 0 });
     controller.enableAutostep(c.maxStepHeight, c.autostepMinWidth, false);

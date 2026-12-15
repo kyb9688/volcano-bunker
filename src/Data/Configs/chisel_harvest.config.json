@@ -1,0 +1,63 @@
+{
+  "targeting": {
+    "minReachMeters": 0.9,
+    "maxReachMeters": 2.2,
+    "horizonAssistPitchMinDeg": -22.0,
+    "horizonAssistPitchMaxDeg": 12.0,
+    "horizonAssistDownwardOffsetDeg": 14.5,
+    "assistSphereRadiusMeters": 0.45,
+    "assistSweepStepMeters": 0.2,
+    "scoreWeightDistance": 0.35,
+    "scoreWeightAlignment": 0.45,
+    "scoreWeightCracked": 0.2
+  },
+  "impactFeel": {
+    "hitstopDurationSec": 0.018,
+    "cameraPunchPosMeters": 0.012,
+    "cameraPunchPitchDeg": 0.55,
+    "shatterPunchMultiplier": 1.85,
+    "crackStages": 3,
+    "cameraPunchRecoveryLambda": 26.0,
+    "chipCountPerStrike": 4,
+    "sparkCountPerStrike": 14
+  },
+  "shatterPhysics": {
+    "shardPoolSize": 96,
+    "shardsPerNodeMin": 9,
+    "shardsPerNodeMax": 14,
+    "radialImpulseMin": 2.6,
+    "radialImpulseMax": 5.2,
+    "upwardImpulseBias": 1.8,
+    "angularImpulseMax": 9.0,
+    "shardLifetimeSec": 1.6,
+    "shardFadeDurationSec": 0.45,
+    "shardSizeRatio": 0.26
+  },
+  "orePickup": {
+    "popUpDelaySec": 0.28,
+    "popUpVelocityYMin": 2.8,
+    "popUpVelocityYMax": 4.1,
+    "popUpSpreadRadius": 0.55,
+    "magnetAccel": 28.0,
+    "magnetMaxSpeed": 16.0,
+    "collectDistanceMeters": 0.28,
+    "intakeOffsetMeters": 0.25,
+    "magnetLateralDampingLambda": 3.5,
+    "orePoolSize": 64,
+    "comboWindowSec": 0.6,
+    "strandedRecheckSec": 0.25,
+    "cargoFullAlertCooldownSec": 1.2
+  },
+  "tierEvolution": {
+    "tier2UnlockPowerLevel": 4,
+    "tier3UnlockPowerLevel": 7,
+    "tier3SplashRadiusMeters": 1.45,
+    "tier3SplashDamageRatio": 0.35
+  },
+  "audio": {
+    "stage1HighPassCutoffHz": 140,
+    "highPassQ": 0.7,
+    "pitchJitterRange": 0.08,
+    "masterGain": 0.55
+  }
+}

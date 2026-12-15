@@ -1,0 +1,41 @@
+{
+  "nodes": [
+    {
+      "nodeTypeId": "lava_blister_basic",
+      "displayName": "바닥 용암 기포",
+      "heightMeters": 0.45,
+      "radiusMeters": 0.55,
+      "maxDurability": 30,
+      "requiredToolTier": 1,
+      "revealsCivilizationFloor": true,
+      "drops": [
+        { "materialType": "VolcanicSlag", "minCount": 2, "maxCount": 4, "unitWeight": 1 }
+      ]
+    },
+    {
+      "nodeTypeId": "small_buried_debris",
+      "displayName": "재에 묻힌 소형 잔해",
+      "heightMeters": 0.78,
+      "radiusMeters": 0.62,
+      "maxDurability": 45,
+      "requiredToolTier": 1,
+      "revealsCivilizationFloor": true,
+      "drops": [
+        { "materialType": "CharredScrap", "minCount": 2, "maxCount": 3, "unitWeight": 1 },
+        { "materialType": "VolcanicSlag", "minCount": 1, "maxCount": 2, "unitWeight": 1 }
+      ]
+    },
+    {
+      "nodeTypeId": "hardened_obsidian_blister",
+      "displayName": "경화 흑요석 기포",
+      "heightMeters": 0.50,
+      "radiusMeters": 0.58,
+      "maxDurability": 85,
+      "requiredToolTier": 1,
+      "revealsCivilizationFloor": true,
+      "drops": [
+        { "materialType": "RawObsidian", "minCount": 2, "maxCount": 3, "unitWeight": 2 }
+      ]
+    }
+  ]
+}

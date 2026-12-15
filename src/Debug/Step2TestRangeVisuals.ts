@@ -31,14 +31,12 @@ export function buildTestRangeVisuals(): TestRangeVisuals {
   // ── 구 문명 바닥 판재 단차 (슬레이트 + 노란 안전선) ──
   const slate = createTokenMaterial('ExposedCivilizationFloor', { surfaceT: 0.4 });
   const stripe = createTokenMaterial('SafetyStripeYellow');
-  const debrisMaterial = new THREE.MeshStandardMaterial({ color: '#6E6A64', roughness: 0.9, metalness: 0.15 });
   for (const s of TEST_RANGE_LAYOUT.steps) {
-    const material = s.kind === 'debris' ? debrisMaterial : slate;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, s.height, s.depth), material);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, s.height, s.depth), slate);
     box.position.set(s.x, s.height / 2, s.z);
     box.name = s.id;
     root.add(box);
-    if (s.kind !== 'debris') {
+    {
       // 앞 모서리 노란 안전선
       const edge = new THREE.Mesh(new THREE.BoxGeometry(s.width, 0.012, 0.12), stripe);
       edge.position.set(s.x, s.height + 0.006, s.z + s.depth / 2 - 0.06);
@@ -56,18 +54,7 @@ export function buildTestRangeVisuals(): TestRangeVisuals {
     root.add(makeLabel(`${r.angleDeg}°`, r.x, 1.0, r.zStart + 0.3));
   }
 
-  // ── 바닥 용암 기포 자리표시 (Step 3에서 파괴 오브젝트로 교체) ──
-  const crust = new THREE.MeshStandardMaterial({ color: '#8F8A82', roughness: 0.92 });
-  const crack = createTokenMaterial('HeatDangerOrange', { colorT: 0.2, emissiveIntensity: 1.0 });
-  for (const d of TEST_RANGE_LAYOUT.domes) {
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(d.radius, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), crust);
-    dome.position.set(d.x, 0, d.z);
-    root.add(dome);
-    const seam = new THREE.Mesh(new THREE.TorusGeometry(d.radius * 0.55, 0.018, 6, 24), crack);
-    seam.rotation.x = -Math.PI / 2;
-    seam.position.set(d.x, d.radius * 0.82, d.z);
-    root.add(seam);
-  }
+  // (바닥 용암 기포·잔해는 Step 3 파괴 노드 BreakableNodeField가 배치한다)
 
   // ── 거리 표지 (10m 간격, 노랑·슬레이트 줄무늬 기둥) ──
   for (let m = 10; m <= 60; m += 10) {

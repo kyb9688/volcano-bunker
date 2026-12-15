@@ -1,0 +1,136 @@
+/**
+ * Step 3 채굴(타격·파쇄·수거) 원본 수식. 모든 값은 설정 JSON의 계수로 런타임 계산한다.
+ * three·Rapier에 의존하지 않는 순수 함수라 검증기에서 그대로 확인할 수 있다.
+ */
+
+export interface Vec3Mutable {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** 연타 주기(초) = 1 / HitsPerSec(lv). 홀드 입력도 이 주기로 끊어진 개별 스트로크가 된다. */
+export function evaluateStrikeIntervalSec(hitsPerSec: number): number {
+  if (!Number.isFinite(hitsPerSec) || hitsPerSec <= 0) throw new RangeError(`HitsPerSec는 0보다 커야 합니다: ${hitsPerSec}`);
+  return 1 / hitsPerSec;
+}
+
+/**
+ * 내구도 비율 r → 균열 단계.
+ * r ≥ 1: 0(무손상) · r ≤ 0: crackStages(파열) · 그 사이: 1 ~ crackStages−1 (높을수록 깊은 균열).
+ * crackStages = 3이면 0.5 < r < 1 → 1, 0 < r ≤ 0.5 → 2, r ≤ 0 → 3.
+ */
+export function evaluateCrackStage(durabilityRatio: number, crackStages: number): number {
+  if (!Number.isInteger(crackStages) || crackStages < 2) throw new RangeError(`crackStages는 2 이상의 정수여야 합니다: ${crackStages}`);
+  const eps = 1e-9;
+  if (durabilityRatio >= 1 - eps) return 0;
+  if (durabilityRatio <= eps) return crackStages;
+  const visibleStages = crackStages - 1;
+  return 1 + Math.min(visibleStages - 1, Math.floor((1 - durabilityRatio) * visibleStages + eps));
+}
+
+/** 치즐 파워 레벨 → 시각·기능 티어 (Tier 2·3 해금 레벨은 설정값). */
+export function evaluateChiselTier(powerLevel: number, tier2UnlockLevel: number, tier3UnlockLevel: number): 1 | 2 | 3 {
+  if (powerLevel >= tier3UnlockLevel) return 3;
+  if (powerLevel >= tier2UnlockLevel) return 2;
+  return 1;
+}
+
+/** Tier 3 열기 전이 피해 = 타격 피해 × 전이 비율. */
+export function evaluateSplashDamage(strikeDamage: number, splashDamageRatio: number): number {
+  return strikeDamage * splashDamageRatio;
+}
+
+/** 전이 범위 판정: 타격점에서 노드 중심까지 거리가 반경 이내인지. */
+export function isWithinSplashRadius(distanceMeters: number, splashRadiusMeters: number): boolean {
+  return distanceMeters <= splashRadiusMeters;
+}
+
+export interface ShardLaunchParams {
+  readonly radialImpulseMin: number;
+  readonly radialImpulseMax: number;
+  readonly upwardImpulseBias: number;
+}
+
+/**
+ * 파편 발사 속도 변화(질량당 충격량, m/s).
+ * 방향 = normalize(바깥(수평 단위) + 위 × upwardBias), 크기 = lerp(min, max, u).
+ * upwardBias는 수평 1 대비 위쪽 성분 비율 (1.8 → 약 61° 위로 솟는 '바사삭' 분수).
+ * 파편 크기와 무관하게 같은 느낌을 내려고 충격량을 질량으로 나눈 속도 변화로 쓴다.
+ */
+export function evaluateShardLaunchVelocity(
+  outward: { readonly x: number; readonly z: number },
+  u01: number,
+  params: ShardLaunchParams,
+  out: Vec3Mutable,
+): Vec3Mutable {
+  const len = Math.hypot(outward.x, outward.z);
+  const dx = len > 1e-6 ? outward.x / len : 1;
+  const dz = len > 1e-6 ? outward.z / len : 0;
+  const speed = params.radialImpulseMin + (params.radialImpulseMax - params.radialImpulseMin) * clamp01(u01);
+  const norm = Math.hypot(1, params.upwardImpulseBias);
+  out.x = (dx / norm) * speed;
+  out.y = (params.upwardImpulseBias / norm) * speed;
+  out.z = (dz / norm) * speed;
+  return out;
+}
+
+export interface MagnetParams {
+  readonly magnetAccel: number;
+  readonly magnetMaxSpeed: number;
+  /** 목표 방향에 수직인 속도 성분 감쇠 계수(1/s). 궤도를 돌지 않고 곡선으로 빨려 들게 한다. */
+  readonly lateralDampingLambda: number;
+}
+
+/**
+ * 자석 흡입 한 틱 (반-암시적 오일러).
+ * a = 목표 방향 × magnetAccel, v ← v + a·dt, 수직 성분 감쇠, |v| ≤ magnetMaxSpeed, p ← p + v·dt.
+ * 처음 팝콘 속도가 남아 있어 직선이 아니라 곡선으로 빨려 든다. 남은 거리를 돌려준다.
+ */
+export function stepMagnetPull(position: Vec3Mutable, velocity: Vec3Mutable, target: { readonly x: number; readonly y: number; readonly z: number }, params: MagnetParams, dt: number): number {
+  let dx = target.x - position.x;
+  let dy = target.y - position.y;
+  let dz = target.z - position.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 1e-6) return 0;
+  dx /= dist;
+  dy /= dist;
+  dz /= dist;
+  velocity.x += dx * params.magnetAccel * dt;
+  velocity.y += dy * params.magnetAccel * dt;
+  velocity.z += dz * params.magnetAccel * dt;
+  // 목표 방향 성분과 수직 성분으로 나눠 수직 성분만 감쇠
+  const along = velocity.x * dx + velocity.y * dy + velocity.z * dz;
+  const keep = Math.exp(-params.lateralDampingLambda * dt);
+  velocity.x = dx * along + (velocity.x - dx * along) * keep;
+  velocity.y = dy * along + (velocity.y - dy * along) * keep;
+  velocity.z = dz * along + (velocity.z - dz * along) * keep;
+  const speed = Math.hypot(velocity.x, velocity.y, velocity.z);
+  if (speed > params.magnetMaxSpeed) {
+    const s = params.magnetMaxSpeed / speed;
+    velocity.x *= s;
+    velocity.y *= s;
+    velocity.z *= s;
+  }
+  // 한 틱에 목표를 지나치지 않게 이동 거리 제한
+  const travel = Math.min(Math.hypot(velocity.x, velocity.y, velocity.z) * dt, dist);
+  const vlen = Math.hypot(velocity.x, velocity.y, velocity.z) || 1;
+  position.x += (velocity.x / vlen) * travel;
+  position.y += (velocity.y / vlen) * travel;
+  position.z += (velocity.z / vlen) * travel;
+  return Math.hypot(target.x - position.x, target.y - position.y, target.z - position.z);
+}
+
+/** 연속 수거 콤보 피치 배율 = 2^(콤보/12) (한 번 수거할 때마다 반음씩 상승, 최대 한 옥타브). */
+export function evaluateComboPitchRatio(comboIndex: number, maxSemitones = 12): number {
+  return Math.pow(2, Math.min(Math.max(0, comboIndex), maxSemitones) / 12);
+}
+
+/** 균일 분포 정수 [min, max]. */
+export function evaluateRandomCount(min: number, max: number, u01: number): number {
+  return min + Math.min(max - min, Math.floor(clamp01(u01) * (max - min + 1)));
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}

@@ -58,6 +58,7 @@ export class FpvHud {
   private depleted = false;
   private cargoLoad = 0;
   private cargoMax = 1;
+  private targetNodeId: string | null = null;
   private compass: CompassReadout = { headingDeg: 0, bunkerRelativeDeg: 0, bunkerDistanceM: 0, bunkerOnStrip: true, markerX: 0 };
 
   constructor(container: HTMLElement, bus: GameEventBus, config: DroneRigConfig, bunkerHatchPosition: Vec3Like) {
@@ -83,6 +84,18 @@ export class FpvHud {
         this.cargoMax = e.maxCapacity;
         this.renderCargo();
       }),
+      // Step 3: 조준 대상이 잡히면 레티클이 시안으로 살짝 커진다 (다이제틱 피드백)
+      bus.subscribe('StrikeTargetChanged', (e) => {
+        this.targetNodeId = e.nodeId;
+        this.root.classList.toggle('is-target-locked', e.nodeId !== null);
+        this.root.classList.toggle('is-target-assist', e.mode === 'assist');
+      }),
+      // 적재함이 가득 찬 채 원석을 놓치면 적재 패널이 주황으로 깜빡인다
+      bus.subscribe('CargoFull', () => {
+        this.root.classList.remove('is-cargo-alert');
+        void this.root.offsetWidth;
+        this.root.classList.add('is-cargo-alert');
+      }),
       bus.subscribe('GameStateChanged', (e) => {
         const view = GAME_STATE_POLICIES[e.current].view;
         this.setVisible(view === 'DroneFPV');
@@ -98,6 +111,11 @@ export class FpvHud {
 
   get isVisible(): boolean {
     return this.root.style.display !== 'none';
+  }
+
+  /** 현재 레티클이 잡은 파괴 노드 ID (없으면 null). */
+  get reticleTarget(): string | null {
+    return this.targetNodeId;
   }
 
   get compassReadout(): CompassReadout {
@@ -373,7 +391,12 @@ function injectStyles(): void {
   .fpv-hud.is-warning .bunker-marker { animation: fpv-blink 0.7s steps(2) infinite; }
 
   .fpv-reticle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-  .fpv-reticle svg { stroke: ${CYAN}; stroke-width: 1.4; fill: ${CYAN}; filter: drop-shadow(0 0 2px rgba(0,0,0,0.9)); }
+  .fpv-reticle svg { stroke: ${CYAN}; stroke-width: 1.4; fill: ${CYAN}; filter: drop-shadow(0 0 2px rgba(0,0,0,0.9));
+    transition: transform 90ms ease-out, filter 90ms ease-out; }
+  .fpv-hud.is-target-locked .fpv-reticle svg { transform: scale(1.18); stroke-width: 1.8;
+    filter: drop-shadow(0 0 2px rgba(0,0,0,0.9)) drop-shadow(0 0 6px ${CYAN}); }
+  @keyframes fpv-cargo-alert { 0%, 100% { box-shadow: 0 0 0 rgba(255,77,26,0); } 20%, 60% { box-shadow: 0 0 16px rgba(255,77,26,0.9); border-color: #FF4D1A; } }
+  .fpv-hud.is-cargo-alert .fpv-cargo { animation: fpv-cargo-alert 0.9s ease-out; }
   .fpv-range { position: absolute; left: 50%; width: 0; }
   .fpv-range .bracket { position: absolute; top: 0; bottom: 0; width: 14px; border: 1.4px solid ${CYAN}; opacity: 0.9;
     filter: drop-shadow(0 0 2px rgba(0,0,0,0.9)); }

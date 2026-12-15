@@ -7,6 +7,8 @@ export interface DesktopInputHandlers {
   onLook(movementX: number, movementY: number): void;
   onMove(forward: number, right: number): void;
   onPrimary?(event: MouseEvent): void;
+  /** 주 버튼을 뗐을 때 (홀드 연타 종료). */
+  onPrimaryRelease?(event: MouseEvent): void;
   onKey?(event: KeyboardEvent): void;
   onPointerLockChange?(locked: boolean): void;
 }
@@ -33,8 +35,15 @@ export class DesktopInput {
       const m = e as MouseEvent;
       if (m.button === 0 && this.isLocked) this.handlers.onPrimary?.(m);
     });
+    this.listen(document, 'mouseup', (e) => {
+      const m = e as MouseEvent;
+      if (m.button === 0) this.handlers.onPrimaryRelease?.(m);
+    });
     this.listen(document, 'pointerlockchange', () => {
-      if (!this.isLocked) this.pressed.clear();
+      if (!this.isLocked) {
+        this.pressed.clear();
+        this.handlers.onPrimaryRelease?.(new MouseEvent('mouseup'));
+      }
       this.emitMove();
       this.handlers.onPointerLockChange?.(this.isLocked);
     });

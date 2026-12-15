@@ -5,6 +5,7 @@
  */
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Vec3Like } from '../Core/Contracts/CommonTypes.ts';
+import { GROUPS_WORLD } from '../Core/Physics/CollisionGroups.ts';
 
 type RapierModule = typeof RAPIER;
 
@@ -16,7 +17,7 @@ export interface BoxSpec {
   readonly width: number;
   readonly depth: number;
   readonly height: number;
-  readonly kind: 'step' | 'block' | 'debris';
+  readonly kind: 'step' | 'block';
 }
 
 export interface RampSpec {
@@ -27,13 +28,6 @@ export interface RampSpec {
   readonly width: number;
   readonly length: number;
   readonly angleDeg: number;
-}
-
-export interface DomeSpec {
-  readonly x: number;
-  readonly z: number;
-  /** 지면 위로 솟은 높이 = 반지름 (반구). */
-  readonly radius: number;
 }
 
 export const BUNKER_HATCH_POSITION: Vec3Like = Object.freeze({ x: 0, y: 0, z: 0 });
@@ -47,47 +41,32 @@ export const TEST_RANGE_LAYOUT = Object.freeze({
     { id: 'Step017', x: -4.5, z: -10.5, width: 3, depth: 3, height: 0.17, kind: 'step' },
     // 넘을 수 없어야 하는 0.25m 턱
     { id: 'Ledge025', x: -9, z: -10.5, width: 3, depth: 3, height: 0.25, kind: 'block' },
-    // 소형 매몰 잔해 (0.5~1.0m)
-    { id: 'Debris1', x: 7, z: -22, width: 1.2, depth: 0.9, height: 0.62, kind: 'debris' },
-    { id: 'Debris2', x: -6, z: -27, width: 0.8, depth: 1.4, height: 0.95, kind: 'debris' },
-    { id: 'Debris3', x: 2.5, z: -34, width: 1.6, depth: 0.8, height: 0.5, kind: 'debris' },
   ] satisfies BoxSpec[],
   ramps: [
     { id: 'Ramp20', x: 10, zStart: -7, width: 3, length: 6, angleDeg: 20 },
     { id: 'Ramp45', x: -14, zStart: -7, width: 3, length: 3, angleDeg: 45 },
   ] satisfies RampSpec[],
-  domes: [
-    { x: -1.5, z: -17, radius: 0.45 },
-    { x: 1.8, z: -19.5, radius: 0.4 },
-    { x: -3.2, z: -21, radius: 0.5 },
-    { x: 4.2, z: -16, radius: 0.42 },
-    { x: 0.4, z: -24, radius: 0.47 },
-    { x: -5.5, z: -15.5, radius: 0.44 },
-    { x: 6, z: -28, radius: 0.48 },
-    { x: -2, z: -30, radius: 0.41 },
-  ] satisfies DomeSpec[],
 });
 
 /** 시험장 충돌체를 만든다 (Node 검증기와 브라우저 공용). */
 export function buildTestRangePhysics(R: RapierModule, world: RAPIER.World): void {
+  // 모든 정적 지형은 World 충돌 그룹 (드론·노드·파편과 부딪힘)
+  const add = (desc: RAPIER.ColliderDesc) => world.createCollider(desc.setCollisionGroups(GROUPS_WORLD).setSolverGroups(GROUPS_WORLD));
   // 지면: 윗면 y = 0
-  world.createCollider(R.ColliderDesc.cuboid(200, 0.5, 200).setTranslation(0, -0.5, 0));
+  add(R.ColliderDesc.cuboid(200, 0.5, 200).setTranslation(0, -0.5, 0));
   for (const s of TEST_RANGE_LAYOUT.steps) {
-    world.createCollider(R.ColliderDesc.cuboid(s.width / 2, s.height / 2, s.depth / 2).setTranslation(s.x, s.height / 2, s.z));
+    add(R.ColliderDesc.cuboid(s.width / 2, s.height / 2, s.depth / 2).setTranslation(s.x, s.height / 2, s.z));
   }
   for (const r of TEST_RANGE_LAYOUT.ramps) {
     const pose = rampPose(r);
-    world.createCollider(
+    add(
       R.ColliderDesc.cuboid(r.width / 2, pose.thickness / 2, r.length / 2)
         .setTranslation(pose.center.x, pose.center.y, pose.center.z)
         .setRotation(pose.quaternion),
     );
   }
-  for (const d of TEST_RANGE_LAYOUT.domes) {
-    world.createCollider(R.ColliderDesc.ball(d.radius).setTranslation(d.x, 0, d.z));
-  }
   // 벙커 외벽 (드론이 해치 뒤로 통과하지 못하게)
-  world.createCollider(R.ColliderDesc.cuboid(6, 2, 3).setTranslation(0, 2, 4));
+  add(R.ColliderDesc.cuboid(6, 2, 3).setTranslation(0, 2, 4));
 }
 
 /** 경사판의 중심·회전. 경사면 윗면이 zStart에서 지면(y=0)과 맞닿는다. */

@@ -48,10 +48,16 @@ export class DroneCameraRig {
   private pendingPitchDelta = 0;
   private yawRateRadPerSec = 0;
   private pitchRateRadPerSec = 0;
+  /** Step 3: 타격 카메라 펀치 (뒤로 밀림 m, 위로 들림 rad). 지수 감쇠로 복귀. */
+  private punchBack = 0;
+  private punchPitch = 0;
+  /** 펀치 복귀 속도(1/s). 채굴 설정(cameraPunchRecoveryLambda)으로 바꿀 수 있다. */
+  punchRecoveryLambda: number;
   private telemetry: CameraTelemetry = { rawColliderBottomY: 0, targetEyeY: 0, smoothedEyeY: 0, hoverOffsetY: 0, cameraY: 0 };
 
   constructor(config: DroneRigConfig, bus: GameEventBus) {
     this.config = config;
+    this.punchRecoveryLambda = config.viewmodel.recoilRecoveryLambda;
     this.minPitch = THREE.MathUtils.degToRad(config.camera.minPitchDeg);
     this.maxPitch = THREE.MathUtils.degToRad(config.camera.maxPitchDeg);
     this.eyeNode.name = 'DroneEyeAnchor';
@@ -134,7 +140,15 @@ export class DroneCameraRig {
     const speedRatio = frame.maxSpeed > 0 ? Math.min(1, frame.horizontalSpeed / frame.maxSpeed) : 0;
     const hoverOffsetY = evaluateHoverBob(frame.timeSec, cam.hoverBobFrequencyHz, cam.hoverBobAmplitudeMeters) * (1 - speedRatio);
 
-    this.eyeNode.position.set(frame.x, this.smoothedEyeY + hoverOffsetY, frame.z);
+    // 펀치 복귀 (시뮬레이션 dt: 히트스톱 동안은 펀치 자세가 그대로 멈춘다)
+    this.punchBack = dampScalar(this.punchBack, 0, this.punchRecoveryLambda, dt);
+    this.punchPitch = dampScalar(this.punchPitch, 0, this.punchRecoveryLambda, dt);
+    const cp = Math.cos(this.pitchRad);
+    this.eyeNode.position.set(
+      frame.x + Math.sin(this.yawRad) * cp * this.punchBack,
+      this.smoothedEyeY + hoverOffsetY - Math.sin(this.pitchRad) * this.punchBack,
+      frame.z + Math.cos(this.yawRad) * cp * this.punchBack,
+    );
     this.applyRotation();
 
     if (dt > 0) {
@@ -157,8 +171,18 @@ export class DroneCameraRig {
     this.unsubscribe();
   }
 
+  /** 타격 순간 카메라를 시선 반대로 살짝 밀고 위로 든다 (Roll은 건드리지 않음). */
+  applyImpactPunch(backMeters: number, pitchUpRad: number): void {
+    this.punchBack = Math.max(this.punchBack, backMeters);
+    this.punchPitch = Math.max(this.punchPitch, pitchUpRad);
+  }
+
+  get impactPunch(): { backMeters: number; pitchRad: number } {
+    return { backMeters: this.punchBack, pitchRad: this.punchPitch };
+  }
+
   private applyRotation(): void {
-    this.eyeNode.rotation.set(this.pitchRad, this.yawRad, 0, 'YXZ');
+    this.eyeNode.rotation.set(this.pitchRad + this.punchPitch, this.yawRad, 0, 'YXZ');
   }
 
   private clampPitch(pitch: number): number {

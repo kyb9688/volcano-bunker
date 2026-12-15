@@ -10,11 +10,13 @@ export interface CargoSnapshot {
 /**
  * 드론 적재함 런타임 모델.
  * - 일반 원자재는 maxCapacity(용량 업그레이드 수식 결과) 안에서만 받는다.
+ * - Step 3: 적재 부하 = Σ(수량 × 단위 무게). 흑요석처럼 무거운 원석은 칸을 더 차지한다.
  * - 석화 파츠는 별도 파츠 칸에 들어가며 용량을 차지하지 않는다.
  *   적재함이 가득 차 핵심 파츠를 못 주워 진행이 막히는 상황을 막기 위해서다.
  */
 export class CargoHold {
   private readonly raw = new Map<RawMaterialType, number>();
+  private load = 0;
   private readonly parts: ExosuitPartId[] = [];
   private capacity: number;
   private readonly bus: GameEventBus;
@@ -28,10 +30,9 @@ export class CargoHold {
     return this.capacity;
   }
 
+  /** 현재 적재 부하 (수량 × 단위 무게의 합). */
   get currentLoad(): number {
-    let total = 0;
-    for (const amount of this.raw.values()) total += amount;
-    return total;
+    return this.load;
   }
 
   get freeSpace(): number {
@@ -51,15 +52,22 @@ export class CargoHold {
     this.publish();
   }
 
+  /** 이 무게를 더 실을 수 있는지. */
+  canFit(weight: number): boolean {
+    return this.load + weight <= this.capacity;
+  }
+
   /** 일반 원자재를 싣는다. 실제로 실은 수량을 돌려준다 (용량 초과분은 버려짐). */
-  tryAddRaw(type: RawMaterialType, amount: number): number {
+  tryAddRaw(type: RawMaterialType, amount: number, unitWeight = 1): number {
     if (!isBulkRawMaterial(type)) {
       throw new Error('[CargoHold] PetrifiedPart는 tryAddPart(partId)로 실어야 합니다.');
     }
     if (!Number.isInteger(amount) || amount <= 0) return 0;
-    const accepted = Math.min(amount, this.freeSpace);
+    if (!Number.isInteger(unitWeight) || unitWeight <= 0) throw new RangeError(`단위 무게는 1 이상의 정수여야 합니다: ${unitWeight}`);
+    const accepted = Math.min(amount, Math.floor(this.freeSpace / unitWeight));
     if (accepted === 0) return 0;
     this.raw.set(type, this.amountOf(type) + accepted);
+    this.load += accepted * unitWeight;
     this.publish();
     return accepted;
   }
@@ -84,6 +92,7 @@ export class CargoHold {
   drainAll(): CargoSnapshot {
     const snapshot = this.snapshot();
     this.raw.clear();
+    this.load = 0;
     this.parts.length = 0;
     this.publish();
     return snapshot;
