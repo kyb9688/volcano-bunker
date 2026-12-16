@@ -64,7 +64,7 @@
     "zoomFovDeg": 62
   },
   "layout": {
-    "startPose": { "position": [-6.5, 0.0, 13.5], "yawDeg": -21.0, "pitchDeg": 6.0 },
+    "startPose": { "position": [-8.0, 0.0, 12.5], "yawDeg": -30.0, "pitchDeg": 8.0 },
     "droneHatch": { "position": [0.0, 0.0, -13.4], "sizeMeters": 1.8, "liftDepthMeters": 2.4 },
     "outerShutter": { "widthMeters": 2.2, "heightMeters": 1.6 },
     "giantBlastDoor": { "widthMeters": 8.0, "heightMeters": 9.0 },
@@ -96,7 +96,9 @@
     "exteriorSunIntensity": 1.8,
     "workLightIntensity": 26.0,
     "benchSpotIntensity": 90.0,
-    "lightingBlendLambda": 6.0
+    "lightingBlendLambda": 6.0,
+    "bunkerEnvironmentIntensity": 0.6,
+    "exteriorEnvironmentIntensity": 0.0
   },
   "audio": {
     "footstepGain": 0.22,

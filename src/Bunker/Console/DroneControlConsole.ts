@@ -142,7 +142,7 @@ export class DroneControlConsole implements IInteractable {
 
     // 대형 CRT/홀로 모니터 (책상 뒤쪽 기둥 위, 조종자 쪽으로 약간 숙임)
     this.monitorCenterLocal = new THREE.Vector3(0, deskH + 0.5, -0.2);
-    fixedBox(ctx, [MONITOR_W + 0.12, MONITOR_H + 0.12, 0.22], toRoot(0, this.monitorCenterLocal.y, this.monitorCenterLocal.z - 0.1), new THREE.Euler(0, yaw, 0), 'fixture');
+    const monitorCollider = fixedBox(ctx, [MONITOR_W + 0.12, MONITOR_H + 0.12, 0.22], toRoot(0, this.monitorCenterLocal.y, this.monitorCenterLocal.z - 0.1), new THREE.Euler(0, yaw, 0), 'fixture');
     const housing = box(ctx, [MONITOR_W + 0.12, MONITOR_H + 0.12, 0.2], [0, this.monitorCenterLocal.y, this.monitorCenterLocal.z - 0.11], { material: m.darkSteel, collider: 'none', parent: this.root, rotX: -0.08, name: 'ConsoleMonitorHousing' }).mesh;
     if (ctx.visuals) {
       strut(ctx, { x: 0, y: deskH - 0.1, z: -0.32 }, { x: 0, y: this.monitorCenterLocal.y, z: -0.32 }, 0.05, m.steel, this.root);
@@ -168,6 +168,7 @@ export class DroneControlConsole implements IInteractable {
 
     this.highlight = new FocusHighlighter([deskMesh, panel, housing], ctx.config.humanRig.interaction.focusEmissiveBoost);
     ctx.registerInteractable(deskCollider, this);
+    ctx.registerInteractable(monitorCollider, this);
   }
 
   get diegeticPromptText(): string {

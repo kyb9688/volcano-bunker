@@ -1,3 +1,20 @@
 # Bunker
 
-[Step 5~8 구현 예정] 개방형 격납고, 2차 가공 공방(`IProcessingStation`), 파츠 복원대, 엑소슈트 조립 도크.
+Step 5: 개방형 수직 격납고 벙커 화이트박스 + 인간 1.8m 1인칭 조작 + 드론 원격 관제 콘솔 전환.
+작은 방으로 나누지 않은 24 × 30 × 14m 한 공간이며, 벙커 원점은 월드 (0, 0, 18)이다 (입구 벽 = 외부 지형 끝 z 3).
+
+| 폴더/파일 | 역할 |
+|---|---|
+| `BunkerHangar.ts` | 격납고 전체 조립 (`buildBunkerHangar`), 조명 블렌드, 좌표 변환 |
+| `ViewLayers.ts` | 기체별 화면 요소 격리 규칙 (FPV 피드·HUD·뷰모델 / 벙커 조준점) — main과 검증기가 공용 |
+| `Hangar/HangarKit.ts` | 팔레트·재질·상자/콜라이더 공용 함수, 포커스 하이라이트 |
+| `Hangar/HangarStructure.ts` | 바닥·벽·지붕, 2층 캣워크(4.6m)·계단, 천장 갠트리 크레인, 잠긴 2단계 에어락 / 3단계 초대형 방폭문, 드론 해치 |
+| `Hangar/HangarDocks.ts` | 엑소슈트 조립 도크(파츠 LED 5개·레버) + 비어 있는 타이탄 도크 |
+| `Hangar/HangarWorkshops.ts` | 2차 가공 공방 받침대 3종(컨베이어 소켓 잠김) · 파츠 복원대 · 업그레이드 단말 |
+| `Carry/` | 양손 운반 (`CarrySlotController`: 들기 0.28초·흔들림·G 내려놓기), 원석 바구니·파츠 실물 |
+| `Interaction/` | 시선 구 캐스트 2.4m 상호작용, 벙커 HUD(조준점·라벨·안내·운반 표시) |
+| `Recovery/BunkerRecoveryBin.ts` | 재고 ↔ 회수함 실물 맞추기 (바구니 10개 단위, 손실 뒤 남은 양만 스폰) |
+| `Console/` | 원격 관제 콘솔(모니터 미리보기), 0.65초 줌 → 0.35초 동기화 글리치 → 출격 / 귀환 핸드오프 |
+
+검증: `node src/Debug/runVerifiers.ts` (Step 5 = `Debug/Step5BunkerVerifier.ts`), 브라우저 `window.__volcano.bunker`, 키 6·7·8·U.
+Step 6~8 예정: 2차 가공 공방 3종 물리 공정(`IProcessingStation`), 파츠 복원, 엑소슈트 조립.

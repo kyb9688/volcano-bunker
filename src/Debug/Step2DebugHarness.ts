@@ -44,6 +44,10 @@ export interface Step2HarnessDeps {
     setGaugeRatio(ratio: number): void;
     groundHeightAt(x: number, z: number): number;
   };
+  /** Step 5: 출격은 벙커 콘솔 링크 전환으로 한다 (디버그 출격도 이 경로). */
+  readonly startSortieOverride?: () => void;
+  /** Step 5: 벙커 1인칭 모드. 시작 화면 클릭은 포인터 잠금만 하고, BUNKER_FPS에서 G 키는 운반 내려놓기에 양보한다. */
+  readonly bunkerMode?: boolean;
 }
 
 const GRAPH_SAMPLES = 240;
@@ -83,10 +87,15 @@ export class Step2DebugHarness {
       deps.bus.publish('ZoneHeatChanged', { zoneId: deps.balance.zones[0].id, heatMultiplier: deps.balance.zones[0].heatMultiplier });
     }
     this.installDebugApi();
+    this.refreshSplash();
   }
 
   /** 링크 → 출격 (BUNKER_FPS → DRONE_LINK_TRANSITION → DRONE_SORTIE_FPV). Step 6 콘솔 연출 대신 즉시 전환. */
   startSortie(): void {
+    if (this.d.startSortieOverride) {
+      this.d.startSortieOverride();
+      return;
+    }
     const { gsm, rigs } = this.d;
     if (gsm.current === GameState.DRONE_SORTIE_FPV) return;
     rigs.activate(RigStage.Stage1_Drone, this.d.exterior?.spawn ?? DRONE_SPAWN);
@@ -112,6 +121,7 @@ export class Step2DebugHarness {
         else this.d.viewmodel.setChiselTier(Number(e.code.slice(-1)) as ChiselTier);
         break;
       case 'KeyG':
+        if (this.d.bunkerMode && this.d.gsm.current === GameState.BUNKER_FPS) return;
         this.gaugeLow = !this.gaugeLow;
         if (this.d.exterior) this.d.exterior.setGaugeRatio(this.gaugeLow ? 0.15 : 1);
         else this.publishGauge(this.gaugeLow ? 0.15 : 1);
@@ -164,6 +174,11 @@ export class Step2DebugHarness {
 
   private refreshSplash(): void {
     const linked = this.d.gsm.current === GameState.DRONE_SORTIE_FPV;
+    if (this.d.bunkerMode && !linked) {
+      this.splash.querySelector<HTMLElement>('.title')!.textContent = 'VB-01 // HANGAR';
+      this.splash.querySelector<HTMLElement>('.sub')!.textContent = '클릭하면 벙커 1인칭 조작을 시작합니다 (콘솔에서 [E]로 드론 출격)';
+      return;
+    }
     this.splash.querySelector<HTMLElement>('.title')!.textContent = linked ? 'LINK PAUSED' : 'DRN-01 // REMOTE LINK';
     this.splash.querySelector<HTMLElement>('.sub')!.textContent = linked ? '클릭하면 조종을 이어 갑니다' : '클릭하면 드론과 연결해 출격합니다';
   }
@@ -181,7 +196,7 @@ export class Step2DebugHarness {
     (el.querySelector('.title') as HTMLElement).style.cssText = 'font-size:26px;color:#00E5FF;letter-spacing:0.2em';
     (el.querySelector('.keys') as HTMLElement).style.cssText = 'max-width:720px;opacity:0.75;font-size:12px;margin-top:12px';
     el.addEventListener('click', () => {
-      this.startSortie();
+      if (!this.d.bunkerMode) this.startSortie();
       this.d.input.requestLock();
     });
     return el;

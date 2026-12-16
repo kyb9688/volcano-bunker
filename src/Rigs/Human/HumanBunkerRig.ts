@@ -15,7 +15,7 @@ import { Signal } from '../../Core/Events/Signal.ts';
 import type { Unsubscribe } from '../../Core/Events/Signal.ts';
 import { evaluateDampingAlpha } from '../../Core/Formulas/Damping.ts';
 import { GROUPS_HUMAN, QUERY_DROP_SURFACE } from '../../Core/Physics/CollisionGroups.ts';
-import { GAME_STATE_POLICIES } from '../../Core/StateMachine/GameState.ts';
+import { GAME_STATE_POLICIES, GameState } from '../../Core/StateMachine/GameState.ts';
 import type { HumanRigConfig } from '../../Data/Configs/BunkerHangarConfig.ts';
 import { RigStage } from '../../Data/Enums/index.ts';
 
@@ -31,6 +31,8 @@ export interface HumanBunkerRigOptions {
   readonly config: HumanRigConfig;
   readonly bus: GameEventBus;
   readonly parent: THREE.Object3D;
+  /** 생성 시점의 게임 상태 (상태 변경 이벤트가 오기 전 시선 입력 허용 여부). 기본 BUNKER_FPS = 게임 시작 상태. */
+  readonly initialState?: GameState;
 }
 
 export interface FootstepEvent {
@@ -99,7 +101,7 @@ export class HumanBunkerRig implements IPlayerRig {
         this.lookEnabled = GAME_STATE_POLICIES[e.current].view === 'HumanFPS';
       }),
     );
-    this.lookEnabled = false;
+    this.lookEnabled = GAME_STATE_POLICIES[options.initialState ?? GameState.BUNKER_FPS].view === 'HumanFPS';
   }
 
   // ───────────── IPlayerRig ─────────────

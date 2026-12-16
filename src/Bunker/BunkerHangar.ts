@@ -68,8 +68,8 @@ export interface BunkerHangar {
   containsWorldPoint(p: THREE.Vector3Like): boolean;
   /** 매 렌더 프레임. insideBunker = 인간 리그 활성(실내 조명 목표). */
   update(dt: number, timeSec: number, insideBunker: boolean): void;
-  /** 메인 장면의 전역 조명 2개를 실내/외부 세기로 섞는다. */
-  bindGlobalLights(hemisphere: THREE.HemisphereLight, sun: THREE.DirectionalLight): void;
+  /** 메인 장면의 전역 조명 2개와 환경맵 세기(scene.environmentIntensity)를 실내/외부 값으로 섞는다. */
+  bindGlobalLights(hemisphere: THREE.HemisphereLight, sun: THREE.DirectionalLight, scene?: THREE.Scene): void;
 }
 
 export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
@@ -117,6 +117,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   let blend = 1;
   let hemi: THREE.HemisphereLight | null = null;
   let sunLight: THREE.DirectionalLight | null = null;
+  let envScene: THREE.Scene | null = null;
 
   return {
     root,
@@ -148,13 +149,15 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       const L = cfg.lighting;
       if (hemi) hemi.intensity = L.exteriorHemisphereIntensity + (L.bunkerHemisphereIntensity - L.exteriorHemisphereIntensity) * blend;
       if (sunLight) sunLight.intensity = L.exteriorSunIntensity + (L.bunkerSunIntensity - L.exteriorSunIntensity) * blend;
+      if (envScene) envScene.environmentIntensity = L.exteriorEnvironmentIntensity + (L.bunkerEnvironmentIntensity - L.exteriorEnvironmentIntensity) * blend;
       // 실내 작업등은 실내 시점일 때만 켠다 (외부 출격 중에는 렌더 비용 절약)
       for (const light of structure.workLights) light.intensity = L.workLightIntensity * blend;
       if (workshops.benchSpot) workshops.benchSpot.intensity = L.benchSpotIntensity * blend;
     },
-    bindGlobalLights: (h, s) => {
+    bindGlobalLights: (h, s, sc) => {
       hemi = h;
       sunLight = s;
+      envScene = sc ?? null;
     },
   };
 }

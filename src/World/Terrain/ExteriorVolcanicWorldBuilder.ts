@@ -221,7 +221,9 @@ function buildWalls(walls: readonly WallSegment[], rng: RandomSource): THREE.Gro
       const sz = lengthAxis === 'z' ? alongScale : w.halfZ * 1.5;
       mesh.scale.set(sx, w.height * (0.75 + rng() * 0.35), sz);
       mesh.position.set(w.centerX + (lengthAxis === 'x' ? along : 0), w.height * 0.1, w.centerZ + (lengthAxis === 'z' ? along : 0));
-      mesh.rotation.y = rng() * Math.PI;
+      // 끝을 맞춰야 하는 벽은 덩어리를 축에 맞춰 둔다 (임의 회전이면 길쭉한 덩어리가 격납고 벽 안으로 파고든다)
+      const spin = rng();
+      mesh.rotation.y = w.flushEnds ? (spin < 0.5 ? 0 : Math.PI) : spin * Math.PI;
       group.add(mesh);
     }
   }

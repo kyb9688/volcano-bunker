@@ -4,6 +4,7 @@
  * 작은 방으로 나누지 않는다: 내부는 벽 하나 없이 24 × 30 × 14m 한 공간이다.
  */
 import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
 import type { IInteractable } from '../../Core/Contracts/IInteractable.ts';
 import type { InteractionContext } from '../../Core/Contracts/HarvestTypes.ts';
 import type { GameEventBus } from '../../Core/Events/EventBus.ts';
@@ -15,6 +16,8 @@ export interface HangarStructure {
   readonly hatch: HangarHatchAnimator;
   readonly workLights: readonly THREE.PointLight[];
   readonly airlock: IInteractable;
+  /** 캣워크·계단 난간 콜라이더 (물리로는 막히지만 화면에서는 기둥·봉 사이로 뚫려 보인다: 시야 검증에서 제외). */
+  readonly railings: readonly RAPIER.Collider[];
   /** 계단 정보 (검증용). */
   readonly stair: { readonly steps: number; readonly riser: number; readonly topX: number; readonly z: number };
   update(dt: number, timeSec: number): void;
@@ -181,6 +184,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
   }
   for (const x of [-6, 6]) box(ctx, [0.2, catY - deckT, 0.2], [x, (catY - deckT) / 2, halfL - cw + 0.15], { material: m.steel });
 
+  const railings: RAPIER.Collider[] = [];
   // 계단 (뒤 캣워크로 오르는 벽면 계단)
   const riserCount = Math.round(catY / d.stairRiserMeters);
   const riser = catY / riserCount;
@@ -208,7 +212,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
   {
     const len = stairRailFrom.distanceTo(stairRailTo);
     const angle = Math.atan2(catY, stairTopX - sx0);
-    fixedBox(ctx, [len, 0.9, 0.06], [(sx0 + stairTopX) / 2, (catY) / 2 + railH - 0.45, sz - sw / 2 - 0.03], new THREE.Euler(0, 0, angle));
+    railings.push(fixedBox(ctx, [len, 0.9, 0.06], [(sx0 + stairTopX) / 2, (catY) / 2 + railH - 0.45, sz - sw / 2 - 0.03], new THREE.Euler(0, 0, angle)));
   }
 
   // 캣워크 난간 (안쪽 가장자리) — 계단 착지 구간은 비운다
@@ -218,7 +222,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
     const rotY = Math.atan2(-(z1 - z0), x1 - x0);
-    fixedBox(ctx, [len, railH, 0.06], [cx, catY + railH / 2, cz], new THREE.Euler(0, rotY, 0));
+    railings.push(fixedBox(ctx, [len, railH, 0.06], [cx, catY + railH / 2, cz], new THREE.Euler(0, rotY, 0)));
     if (!ctx.visuals) return;
     for (const y of [railH, railH * 0.5]) {
       strut(ctx, { x: x0, y: catY + y, z: z0 }, { x: x1, y: catY + y, z: z1 }, 0.028, y === railH ? m.stripe : m.steel);
@@ -383,6 +387,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     hatch,
     workLights,
     airlock,
+    railings,
     stair: { steps: riserCount, riser, topX: stairTopX, z: sz },
     update: (dt, timeSec) => {
       hatch.update(dt, timeSec);

@@ -35,6 +35,8 @@ import { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
 import { Stage1HarvestKit, readAimPose } from '../Harvest/Stage1HarvestKit.ts';
 import { DroneRig } from '../Rigs/Drone/DroneRig.ts';
 import { FpvEffectState } from '../Rigs/Drone/Fpv/FpvEffectState.ts';
+import { buildBunkerHangar } from '../Bunker/BunkerHangar.ts';
+import { loadBunkerHangarConfig } from '../Data/Configs/BunkerHangarConfig.ts';
 import { EXTERIOR_DRONE_SPAWN, buildExteriorExpedition, partFieldOrigins } from '../World/ExteriorExpedition.ts';
 import type { ExteriorExpedition } from '../World/ExteriorExpedition.ts';
 import { evaluateScanRingRadius } from '../World/Scanner/PartScannerSystem.ts';
@@ -126,6 +128,14 @@ function createSim(visuals = false): Sim {
     visuals,
   });
   scene.add(ex.root);
+  // Step 5부터 외부 지형 끝(rearBoundaryZ)에 격납고 벙커가 붙어 있다: 물리 껍데기를 함께 세워 실제 월드와 같은 조건으로 검증한다
+  const hangar = buildBunkerHangar({
+    rapier: RAPIER, world, bus, config: loadBunkerHangarConfig(), parts, partsConfig, inventory, propParent: scene,
+    console: { isHoldingItem: () => false, canLink: () => false, onLinkRequested: () => undefined },
+    deny: () => undefined,
+    visuals: false,
+  });
+  scene.add(hangar.root);
   const sim: Sim = {
     world, bus, gsm, rig, kit, ex, cargo, inventory, parts, effects,
     zoneEvents: [], returnEvents: [], blocked: [], warnings: [],
@@ -255,16 +265,21 @@ function testTraverse(): TestResult {
     const camera = new THREE.PerspectiveCamera(droneConfig.camera.fovDeg, 16 / 9, 0.03, 900);
     camera.rotation.order = 'YXZ';
     const lm = zonesConfig.landmarks;
-    const top = new THREE.Vector3(0, lm.bunkerAntennaHeightMeters + 0.3, lm.bunkerAntennaZ);
-    const mid = new THREE.Vector3(0, lm.bunkerAntennaHeightMeters * 0.55, lm.bunkerAntennaZ);
+    // Step 5: 안테나는 격납고 지붕(bunkerAntennaBaseY) 위에 선다 → 유도등 스프라이트의 실제 월드 위치를 쓴다
+    sim.ex.root.updateMatrixWorld(true);
+    const [top, mid] = beacons.map((b) => b.getWorldPosition(new THREE.Vector3())).sort((a, b) => b.y - a.y);
+    t.check('유도등이 격납고 지붕 위에 있음', mid.y > lm.bunkerAntennaBaseY && top.y > mid.y, `중간 ${mid.y.toFixed(2)} / 꼭대기 ${top.y.toFixed(2)} m (지붕 ${lm.bunkerAntennaBaseY} m)`);
     const samples = [-12, -30, -60, -95, -130, -158];
     const visible: string[] = [];
     for (const z of samples) {
       for (const x of [-8, 0, 8]) {
         const eye = new THREE.Vector3(x, evaluateGroundHeight(zonesConfig, x, z) + droneConfig.eyeHeightMeters, z);
         camera.position.copy(eye);
-        // 뒤돌아(해치 쪽, +Z) 수평으로 본다
-        camera.rotation.set(0, Math.atan2(eye.x - top.x, eye.z - top.z), 0);
+        // 뒤돌아(해치 쪽, +Z) 본다: 가까우면 지붕 위 안테나를 향해 고개를 든다 (드론 최대 Pitch 안에서, 꼭대기~중간 사이 중앙)
+        const aim = top.clone().add(mid).multiplyScalar(0.5);
+        const flat = Math.hypot(aim.x - eye.x, aim.z - eye.z);
+        const pitch = Math.min(Math.atan2(aim.y - eye.y, flat), THREE.MathUtils.degToRad(droneConfig.camera.maxPitchDeg));
+        camera.rotation.set(Math.max(0, pitch), Math.atan2(eye.x - top.x, eye.z - top.z), 0);
         camera.updateMatrixWorld(true);
         const ok = [top, mid].some((b) => {
           const p = b.clone().project(camera);

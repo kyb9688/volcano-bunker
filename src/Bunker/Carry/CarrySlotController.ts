@@ -46,7 +46,8 @@ export type DropResult = { readonly ok: true; readonly forward: number } | { rea
 /** 운반 흔들림 목표 오프셋: 시선 회전 반대 방향으로 밀리고, 보행 바운스만큼 위아래로. */
 export function evaluateCarrySway(yawRate: number, pitchRate: number, bobOffset: number, amount: number): { x: number; y: number } {
   const clamp = (v: number) => Math.max(-1, Math.min(1, v));
-  return { x: -clamp(yawRate * 0.35) * amount, y: clamp(pitchRate * 0.35) * amount * 0.6 - bobOffset * 0.5 };
+  // yawRate > 0 = 왼쪽으로 회전 → 손의 물체는 늦게 따라와 화면 오른쪽(+x)으로 밀린다 (반대 방향 관성)
+  return { x: clamp(yawRate * 0.35) * amount, y: clamp(pitchRate * 0.35) * amount * 0.6 - bobOffset * 0.5 };
 }
 
 export class CarrySlotController {

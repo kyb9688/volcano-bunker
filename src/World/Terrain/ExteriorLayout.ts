@@ -97,13 +97,14 @@ export function buildBoundaryWalls(config: ExteriorZonesConfig): WallSegment[] {
   const walls: WallSegment[] = [];
   const zones = config.zones;
   zones.forEach((zone, i) => {
-    const z0 = i === 0 ? t.rearBoundaryZ : -zone.zRangeMeters[0];
+    // 첫 구역 양옆 능선은 격납고 입구 벽 선(rearBoundaryZ)에서 정확히 끝난다 (상자 끝 = z0 + thick)
+    const z0 = i === 0 ? t.rearBoundaryZ - thick : -zone.zRangeMeters[0];
     const z1 = i === zones.length - 1 ? t.backWallZ : -zone.zRangeMeters[1];
     const cz = (z0 + z1) / 2;
     const hz = Math.abs(z0 - z1) / 2;
     const kind = i === zones.length - 1 ? 'basalt' : 'ashRidge';
     for (const side of [-1, 1]) {
-      walls.push({ id: `${zone.zoneId}_${side < 0 ? 'W' : 'E'}`, centerX: side * (zone.halfWidthMeters + thick), centerZ: cz, halfX: thick, halfZ: hz + thick, height: t.ridgeHeightMeters, kind });
+      walls.push({ id: `${zone.zoneId}_${side < 0 ? 'W' : 'E'}`, centerX: side * (zone.halfWidthMeters + thick), centerZ: cz, halfX: thick, halfZ: hz + thick, height: t.ridgeHeightMeters, kind, flushEnds: i === 0 });
     }
     // 다음 구역이 더 넓으면 그 경계에서 옆으로 이어 막는다
     const next = zones[i + 1];

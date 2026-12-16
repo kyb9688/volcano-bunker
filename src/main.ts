@@ -1,13 +1,27 @@
 /**
- * Step 4 실행 진입점: 소형 원격 드론(0.8m) FPV로 외부 화산 3개 서브존(0 → −160m)을 수평 개척한다.
+ * Step 5 실행 진입점: 개방형 수직 격납고 벙커(인간 1.8m 1인칭)에서 시작해, 원격 관제 콘솔 줌인 링크로
+ * 소형 원격 드론(0.8m) FPV로 갈아타 외부 화산 3개 서브존(0 → −160m)을 수평 개척하고, 해치로 귀환하면 다시 콘솔 앞 1.8m로 돌아온다.
+ * 카메라는 어느 기체의 자식도 아니다: 매 프레임 활성 기체의 눈 앵커(또는 콘솔 전환 덮어쓰기 자세)를 복사한다.
  * 코어(Core·Data) 위에 드론 리그·뷰모델·FPV 후처리·다이제틱 HUD·채굴 시스템·외부 탐사(지형·파츠·게이지·스캐너·귀환)를 조립하고,
  * 고정 1/60초 물리 틱 + 렌더 보간 루프로 돌린다. 파쇄 순간 히트스톱이 시뮬레이션 시간을 0.018초 멈춘다.
  * `?scene=testrange`로 열면 Step 2·3 화이트박스 시험장을 그대로 쓴다.
  */
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AudioBandRouter } from './Audio/AudioBandRouter.ts';
+import { BunkerHangarAudio } from './Audio/BunkerHangarAudio.ts';
 import { Stage1ChiselAudio } from './Audio/Stage1ChiselAudio.ts';
+import { buildBunkerHangar } from './Bunker/BunkerHangar.ts';
+import { resolveViewLayers } from './Bunker/ViewLayers.ts';
+import { CarrySlotController } from './Bunker/Carry/CarrySlotController.ts';
+import { ConsoleLinkTransitionController } from './Bunker/Console/ConsoleLinkTransitionController.ts';
+import { BunkerHud } from './Bunker/Interaction/BunkerHud.ts';
+import { BunkerInteractionController } from './Bunker/Interaction/BunkerInteractionController.ts';
+import { GameState } from './Core/StateMachine/GameState.ts';
+import { loadBunkerHangarConfig } from './Data/Configs/BunkerHangarConfig.ts';
+import { Step5BunkerHarness } from './Debug/Step5BunkerHarness.ts';
+import { HumanBunkerRig } from './Rigs/Human/HumanBunkerRig.ts';
 import { EventBus } from './Core/Events/EventBus.ts';
 import type { GameEventMap } from './Core/Events/GameEvents.ts';
 import { evaluateFormula } from './Core/Formulas/FormulaDefinition.ts';
@@ -32,6 +46,7 @@ import { Step3HarvestHarness } from './Debug/Step3HarvestHarness.ts';
 import { runStep3Verification } from './Debug/Step3HarvestVerifier.ts';
 import { Step4ExteriorHarness } from './Debug/Step4ExteriorHarness.ts';
 import { runStep4Verification } from './Debug/Step4ExteriorVerifier.ts';
+import { runStep5Verification } from './Debug/Step5BunkerVerifier.ts';
 import { STEP3_NODE_PLACEMENTS } from './Debug/Step3NodeField.ts';
 import { BUNKER_HATCH_POSITION, DRONE_SPAWN, buildTestRangePhysics } from './Debug/Step2TestRange.ts';
 import { buildTestRangeVisuals } from './Debug/Step2TestRangeVisuals.ts';
@@ -75,6 +90,7 @@ async function boot(): Promise<void> {
   const parts = new PartProgressModel(bus, console, partFieldOrigins(partsConfig));
   const exterior = new URLSearchParams(window.location.search).get('scene') !== 'testrange';
   const layout = exterior ? buildExteriorLayout(zonesConfig, partsConfig, nodesConfig) : null;
+  const hangarConfig = exterior ? loadBunkerHangarConfig() : null;
 
   // ── 렌더러 ──
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -90,7 +106,8 @@ async function boot(): Promise<void> {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
   scene.fog = new THREE.Fog(SKY, 40, 420);
-  scene.add(new THREE.HemisphereLight('#F0F8FF', '#6B665D', 1.5));
+  const hemi = new THREE.HemisphereLight('#F0F8FF', '#6B665D', 1.5);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight('#FFF6EA', 1.8);
   sun.position.set(-30, 60, 20);
   scene.add(sun);
@@ -105,7 +122,8 @@ async function boot(): Promise<void> {
   const drone = new DroneRig({ rapier: RAPIER, world, config: droneConfig, bus, parent: scene });
   rigs.register(drone);
   const camera = new THREE.PerspectiveCamera(droneConfig.camera.fovDeg, window.innerWidth / window.innerHeight, 0.03, 900);
-  drone.getCameraAnchor().node.add(camera);
+  // 카메라는 장면 직속: 매 프레임 활성 기체 눈 앵커(또는 콘솔 전환 자세)를 따라간다
+  scene.add(camera);
   const syncSpeed = () => drone.setSpeedMultiplier(effectAt('MoveSpeed'));
   syncSpeed();
   bus.subscribe('UpgradeLevelChanged', (e) => {
@@ -131,11 +149,50 @@ async function boot(): Promise<void> {
   const hud = new FpvHud(app, bus, droneConfig, exterior ? EXTERIOR_HATCH_POSITION : BUNKER_HATCH_POSITION);
   const exteriorHud = new ExteriorHudLayer(hud.root, bus);
 
+  // ── Step 5 벙커 격납고 + 인간 1.8m 리그 (외부 탐사 모드에서만) ──
+  let bunkerAudio: BunkerHangarAudio | null = null;
+  let link: ConsoleLinkTransitionController | null = null;
+  let carry: CarrySlotController | null = null;
+  let interaction: BunkerInteractionController | null = null;
+  let bunkerHud: BunkerHud | null = null;
+  const human = hangarConfig ? new HumanBunkerRig({ rapier: RAPIER, world, config: hangarConfig.humanRig, bus, parent: scene, initialState: gsm.current }) : null;
+  if (human) {
+    rigs.register(human);
+    human.onFootstep.subscribe((e) => bunkerAudio?.playBunkerFootstep(e.intensity, e.sprinting));
+  }
+  const hangar = hangarConfig
+    ? buildBunkerHangar({
+        rapier: RAPIER,
+        world,
+        bus,
+        config: hangarConfig,
+        parts,
+        partsConfig,
+        inventory,
+        propParent: scene,
+        console: {
+          isHoldingItem: () => carry?.isHoldingItem ?? false,
+          canLink: () => link?.canBegin() ?? false,
+          onLinkRequested: () => link?.beginSortie(),
+        },
+        deny: () => bunkerAudio?.playDeny(),
+      })
+    : null;
+  if (hangar) {
+    scene.add(hangar.root);
+    // 금속 PBR이 검게 죽지 않도록 실내 환경맵 (세기는 벙커 안/밖 설정값으로 섞는다)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    hangar.bindGlobalLights(hemi, sun, scene);
+  }
+
   // ── 1단계 채굴: 파괴 노드 + 전방 투사 조준 + 공압 치즐 + 파편·원석 ──
   let chiselAudio: Stage1ChiselAudio | null = null;
   const unlockAudio = () => {
     const ctx = audioRouter.unlock();
     if (!chiselAudio && audioRouter.inputNode) chiselAudio = new Stage1ChiselAudio(ctx, audioRouter.inputNode, chiselConfig.audio);
+    if (!bunkerAudio && hangarConfig && audioRouter.inputNode) bunkerAudio = new BunkerHangarAudio(ctx, audioRouter.inputNode, hangarConfig.audio);
   };
   const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
   drone.cameraRig.punchRecoveryLambda = chiselConfig.impactFeel.cameraPunchRecoveryLambda;
@@ -181,33 +238,86 @@ async function boot(): Promise<void> {
         overrides: effects.overrides,
         effectAt,
         audio: () => chiselAudio,
-        onReturnedToBunker: () => input?.releaseLock(),
+        // Step 5: 드론 비활성화 → 회수함 실물 스폰 → 콘솔 앞 1.8m 인간 활성화 (BUNKER_FPS 직전)
+        handoffToBunker: (kind) => link?.handoffToBunker(kind),
       })
     : null;
   if (expedition) scene.add(expedition.root);
+
+  // ── Step 5 양손 운반 + 시선 상호작용 + 콘솔 링크 전환 ──
+  if (human && hangar && hangarConfig && expedition) {
+    const heavy = (kind: string) => kind === 'CarryablePart';
+    carry = new CarrySlotController({
+      rapier: RAPIER,
+      world,
+      bus,
+      config: hangarConfig.humanRig,
+      holder: human,
+      anchorParent: viewmodelCamera,
+      camera,
+      onPickup: (item) => bunkerAudio?.playPickup(heavy(item.carryKind)),
+      onPutDown: (item) => bunkerAudio?.playPutDown(heavy(item.carryKind)),
+      onDeny: () => bunkerAudio?.playDeny(),
+    });
+    interaction = new BunkerInteractionController({ rapier: RAPIER, world, bus, gsm, config: hangarConfig.humanRig, registry: hangar.registry, carry, sight: human });
+    link = new ConsoleLinkTransitionController({
+      bus,
+      gsm,
+      rigs,
+      config: hangarConfig.consoleTransition,
+      humanStage: human.stage,
+      droneStage: drone.stage,
+      human,
+      droneSpawn: EXTERIOR_DRONE_SPAWN,
+      camera,
+      console: hangar.console,
+      hatch: hangar.structure.hatch,
+      resetGauge: () => expedition.gauge.resetToFull(),
+      overrides: effects.overrides,
+      spawnRecovered: (kind) => hangar.bin.reconcile(kind),
+      onLinkStarted: () => interaction?.clearFocus(),
+      audio: () => bunkerAudio,
+    });
+    bunkerHud = new BunkerHud(app, bus, gsm.current);
+  }
+  const humanControl = () => (human?.isActive ?? false) && gsm.current === GameState.BUNKER_FPS;
 
   // ── 입력 ──
   let keyboardMove = { forward: 0, right: 0 };
   let harness: Step2DebugHarness | null = null;
   let harvestHarness: Step3HarvestHarness | null = null;
   input = new DesktopInput(renderer.domElement, {
-    onLook: (dx, dy) => drone.cameraRig.applyLookDelta(dx, dy),
+    onLook: (dx, dy) => {
+      if (human?.isActive) human.applyLookDelta(dx, dy);
+      else drone.cameraRig.applyLookDelta(dx, dy);
+    },
     onMove: (forward, right) => {
       keyboardMove = { forward, right };
     },
     // 누르는 순간 1타, 누르고 있으면 1/HitsPerSec 주기로 개별 스트로크 (지속 드릴 아님)
     onPrimary: () => {
       unlockAudio();
+      // 벙커 1인칭: 좌클릭 = 상호작용 (E와 같음)
+      if (humanControl()) {
+        interaction?.press();
+        return;
+      }
       harvest.tool.setTriggerHeld(true);
     },
     onPrimaryRelease: () => harvest.tool.setTriggerHeld(false),
     // Step 4: 우클릭 = 파츠 스캐너
     onSecondary: () => {
       unlockAudio();
+      if (!drone.isActive) return;
       expedition?.director.scan(drone.interpolatedPosition);
     },
     onKey: (e) => {
-      if (!expedition) return;
+      if (humanControl()) {
+        if (e.code === 'KeyE' && !e.repeat) interaction?.press();
+        if (e.code === 'KeyG' && !e.repeat) carry?.drop();
+        return;
+      }
+      if (!expedition || !drone.isActive) return;
       if (e.code === 'KeyQ') expedition.director.scan(drone.interpolatedPosition);
       if (e.code === 'KeyC') expedition.director.useCoolant();
     },
@@ -218,6 +328,8 @@ async function boot(): Promise<void> {
   harness = new Step2DebugHarness({
     bus, gsm, rigs, drone, viewmodel, hud, effects, cargo, input, balance,
     gaugeMax: effectAt('DroneBatteryMax'),
+    startSortieOverride: link ? () => void link!.debugInstantSortie() : undefined,
+    bunkerMode: link !== null,
     onTierKey: (tier) => harvestHarness?.setTier(tier),
     exterior: expedition
       ? {
@@ -237,9 +349,26 @@ async function boot(): Promise<void> {
       },
     });
   }
+  const step5 =
+    human && hangar && hangarConfig && carry && interaction && link && bunkerHud
+      ? new Step5BunkerHarness({
+          rapier: RAPIER, world, bus, gsm, rigs, human, drone, hangar, carry, interaction, link, bunkerHud,
+          fpvHud: hud, viewmodel, post, inventory, parts, camera,
+          startPose: hangarConfig.layout.startPose,
+          binPosition: hangarConfig.layout.recoveryBin.position,
+        })
+      : null;
   renderer.domElement.addEventListener('pointerdown', unlockAudio, { once: true });
-  // 출격 전: 드론을 출발점에 세워 둔다 (상태 BUNKER_FPS → 이동 잠금은 상태 정책이 정한다)
-  rigs.activate(drone.stage, expedition ? EXTERIOR_DRONE_SPAWN : DRONE_SPAWN);
+  if (human && hangar && hangarConfig) {
+    // Step 5: 벙커 격납고 시작 위치에 1.8m 인간으로 선다 (드론은 콘솔 링크 때 활성화)
+    const s = hangarConfig.layout.startPose;
+    const w = hangar.toWorld(s.position);
+    rigs.activate(human.stage, { position: { x: w.x, y: w.y, z: w.z }, yawRad: THREE.MathUtils.degToRad(s.yawDeg), pitchRad: THREE.MathUtils.degToRad(s.pitchDeg) });
+    hangar.bin.reconcile('normal');
+  } else {
+    // 시험장: 드론을 출발점에 세워 둔다 (상태 BUNKER_FPS → 이동 잠금은 상태 정책이 정한다)
+    rigs.activate(drone.stage, DRONE_SPAWN);
+  }
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
@@ -254,7 +383,6 @@ async function boot(): Promise<void> {
   // ── 고정 틱 루프 ──
   const localVelocity = new THREE.Vector2();
   const eyeWorld = new THREE.Vector3();
-  const eyeQuat = new THREE.Quaternion();
   let accumulator = 0;
   let elapsed = 0;
   let simElapsed = 0;
@@ -268,22 +396,66 @@ async function boot(): Promise<void> {
     harvestHarness?.recordFrame(dt, simDt);
 
     drone.setMoveInput(harness?.scriptedMove ?? keyboardMove);
+    human?.setMoveInput(step5?.scriptedMove ?? { ...keyboardMove, sprint: input!.isKeyDown('ShiftLeft') || input!.isKeyDown('ShiftRight') });
     harvest.beforePhysics(simDt, simElapsed);
     accumulator += simDt;
     while (accumulator >= FIXED_DT) {
       drone.fixedUpdate(FIXED_DT);
+      human?.fixedUpdate(FIXED_DT);
       world.step();
       accumulator -= FIXED_DT;
     }
     drone.update(simDt, accumulator / FIXED_DT, simElapsed);
+    human?.update(simDt, accumulator / FIXED_DT);
     harvest.afterPhysics(simDt, simElapsed);
     expedition?.update(simDt, dt, elapsed, drone.interpolatedPosition);
     simElapsed += simDt;
 
+    // Step 5 벙커: 콘솔 링크 전환 → 상호작용 → 운반 → 격납고 애니메이션·조명
+    link?.update(dt);
+    interaction?.update(dt);
+    carry?.update(dt);
+    hangar?.update(dt, elapsed, human?.isActive ?? false);
+
+    // 시점 감독: 전환 덮어쓰기 자세가 있으면 그것, 아니면 활성 기체의 눈 앵커
+    const override = link?.cameraOverride;
+    let targetFov = camera.fov;
+    if (override?.active) {
+      camera.position.copy(override.position);
+      camera.quaternion.copy(override.quaternion);
+      targetFov = override.fovDeg;
+    } else {
+      const anchor = rigs.activeRig?.getCameraAnchor();
+      if (anchor) {
+        anchor.node.updateWorldMatrix(true, false);
+        anchor.node.getWorldPosition(camera.position);
+        anchor.node.getWorldQuaternion(camera.quaternion);
+        targetFov = anchor.fovDeg;
+      }
+    }
+    if (camera.fov !== targetFov) {
+      camera.fov = targetFov;
+      camera.updateProjectionMatrix();
+    }
+    camera.updateMatrixWorld();
+    viewmodelCamera.quaternion.copy(camera.quaternion);
+    const humanView = human?.isActive ?? false;
+    const viewmodelFov = humanView && hangarConfig ? hangarConfig.humanRig.camera.fovDeg : droneConfig.camera.viewmodelFovDeg;
+    if (viewmodelCamera.fov !== viewmodelFov) {
+      viewmodelCamera.fov = viewmodelFov;
+      viewmodelCamera.updateProjectionMatrix();
+    }
+    // 비활성 기체의 흔적을 남기지 않는다: 드론 치즐 뷰모델·FPV 피드 셰이더는 드론이 활성일 때만
+    const layers = resolveViewLayers(gsm.current, drone.isActive);
+    viewmodel.root.visible = layers.droneViewmodel;
+    post.setFeedEnabled(layers.fpvFeedPass || !hangar);
+    if (humanView) hangar?.console.renderPreview(renderer, scene, dt, 0.1);
+    bunkerHud?.update(dt);
+    step5?.update(dt);
+
     const eye = drone.getCameraAnchor().node;
     eye.updateWorldMatrix(true, false);
     eye.getWorldPosition(eyeWorld);
-    viewmodelCamera.quaternion.copy(eye.getWorldQuaternion(eyeQuat));
     drone.localHorizontalVelocity(localVelocity);
     viewmodel.update(simDt, {
       yawRate: drone.cameraRig.yawRate,
@@ -302,13 +474,14 @@ async function boot(): Promise<void> {
   });
 }
 
-/** Step 1·2·3·4 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
+/** Step 1~5 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
 async function runVerifiers(): Promise<void> {
   const step1 = runStep1Verification(console);
   const step2 = await runStep2Verification(console);
   const step3 = await runStep3Verification(console);
   const step4 = await runStep4Verification(console);
-  for (const report of [step1, step2, step3, step4]) if (!report.pass) showVerifierOverlay(report);
+  const step5 = await runStep5Verification(console);
+  for (const report of [step1, step2, step3, step4, step5]) if (!report.pass) showVerifierOverlay(report);
 }
 
 void boot();

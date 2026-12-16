@@ -129,6 +129,9 @@ export interface HangarLightingConfig {
   readonly workLightIntensity: number;
   readonly benchSpotIntensity: number;
   readonly lightingBlendLambda: number;
+  /** 금속 PBR 반사용 실내 환경맵(RoomEnvironment) 세기: 벙커 안 / 외부. */
+  readonly bunkerEnvironmentIntensity: number;
+  readonly exteriorEnvironmentIntensity: number;
 }
 
 export interface HangarAudioConfig {
@@ -336,6 +339,8 @@ export function parseBunkerHangarConfig(raw: unknown, exterior: ExteriorZonesCon
     workLightIntensity: v.number(li.workLightIntensity, 'lighting.workLightIntensity', 0, 1000),
     benchSpotIntensity: v.number(li.benchSpotIntensity, 'lighting.benchSpotIntensity', 0, 5000),
     lightingBlendLambda: pos(li.lightingBlendLambda, 'lighting.lightingBlendLambda'),
+    bunkerEnvironmentIntensity: v.number(li.bunkerEnvironmentIntensity, 'lighting.bunkerEnvironmentIntensity', 0, 5),
+    exteriorEnvironmentIntensity: v.number(li.exteriorEnvironmentIntensity, 'lighting.exteriorEnvironmentIntensity', 0, 5),
   };
 
   const au = v.section(r.audio, 'audio');
