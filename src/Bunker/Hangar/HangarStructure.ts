@@ -12,10 +12,22 @@ import { evaluateDampingAlpha } from '../../Core/Formulas/Damping.ts';
 import { PALETTE, box, fixedBox, floorFrame, floorLine, signPanel, strut } from './HangarKit.ts';
 import type { HangarBuildContext } from './HangarKit.ts';
 
+export interface AirlockController {
+  readonly openAmount: number;
+  readonly isUnlocked: boolean;
+  readonly isOpen: boolean;
+  readonly lockLedHex: string;
+  readonly colliderEnabled: boolean;
+  readonly doorwayWorld: THREE.Vector3;
+  unlockAndOpen(durationSec: number): void;
+  setOpenProgress(amount01: number): void;
+}
+
 export interface HangarStructure {
   readonly hatch: HangarHatchAnimator;
   readonly workLights: readonly THREE.PointLight[];
   readonly airlock: IInteractable;
+  readonly airlockController: AirlockController;
   /** 캣워크·계단 난간 콜라이더 (물리로는 막히지만 화면에서는 기둥·봉 사이로 뚫려 보인다: 시야 검증에서 제외). */
   readonly railings: readonly RAPIER.Collider[];
   /** 계단 정보 (검증용). */
@@ -139,15 +151,37 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
   // BoxGeometry 면 순서: +x, −x, +y, −y, +z, −z
   const s = m.structure;
   const c = m.concrete;
+  const ad = L.airlockDoor;
+  const adZ0 = ad.z - ad.widthMeters / 2;
+  const adZ1 = ad.z + ad.widthMeters / 2;
+  const adY1 = catY + ad.heightMeters;
   box(ctx, [2 * halfW + 2 * t, H, t], [0, H / 2, -halfL - t / 2], { material: [c, c, c, c, s, c], name: 'EntranceWall' });
   box(ctx, [2 * halfW + 2 * t, H, t], [0, H / 2, halfL + t / 2], { material: [c, c, c, c, c, s], name: 'BackWall' });
-  box(ctx, [t, H, 2 * halfL], [-halfW - t / 2, H / 2, 0], { material: [s, c, c, c, c, c], name: 'LeftWall' });
+  // 좌측 벽: 2층 에어락 개구부(z ∈ [adZ0, adZ1], y ∈ [catY, adY1])만 비운 4분할 구조
+  const leftMat = [s, c, c, c, c, c];
+  const leftX = -halfW - t / 2;
+  box(ctx, [t, catY, 2 * halfL], [leftX, catY / 2, 0], { material: leftMat, name: 'LeftWall' });
+  box(ctx, [t, H - adY1, 2 * halfL], [leftX, (H + adY1) / 2, 0], { material: leftMat, name: 'LeftWallUpper' });
+  const frontSpan = adZ0 - -halfL;
+  if (frontSpan > 0.05) {
+    box(ctx, [t, ad.heightMeters, frontSpan], [leftX, catY + ad.heightMeters / 2, (-halfL + adZ0) / 2], { material: leftMat, name: 'LeftWallFront' });
+  }
+  const backSpan = halfL - adZ1;
+  if (backSpan > 0.05) {
+    box(ctx, [t, ad.heightMeters, backSpan], [leftX, catY + ad.heightMeters / 2, (adZ1 + halfL) / 2], { material: leftMat, name: 'LeftWallBack' });
+  }
   box(ctx, [t, H, 2 * halfL], [halfW + t / 2, H / 2, 0], { material: [c, s, c, c, c, c], name: 'RightWall' });
   box(ctx, [2 * halfW + 2 * t, roofT, 2 * halfL + 2 * t], [0, H + roofT / 2, 0], { material: [c, c, c, s, c, c], name: 'Roof' });
 
-  // 벽 기둥 리브 (5m 간격) — 수직 스케일을 읽게 한다
+  // 벽 기둥 리브 (5m 간격) — 수직 스케일을 읽게 한다 (좌측 에어락 개구부 자리 제외)
   for (let z = -halfL + 5; z < halfL; z += 5) {
-    for (const side of [-1, 1]) box(ctx, [0.35, H, 0.5], [side * (halfW - 0.175), H / 2, z], { material: m.darkSteel });
+    for (const side of [-1, 1]) {
+      if (side === -1 && z >= adZ0 - 0.35 && z <= adZ1 + 0.35) {
+        box(ctx, [0.35, catY, 0.5], [side * (halfW - 0.175), catY / 2, z], { material: m.darkSteel });
+      } else {
+        box(ctx, [0.35, H, 0.5], [side * (halfW - 0.175), H / 2, z], { material: m.darkSteel });
+      }
+    }
   }
   for (let x = -halfW + 4; x < halfW; x += 4) {
     if (Math.abs(x) < L.giantBlastDoor.widthMeters / 2 + 0.8) continue;
@@ -327,29 +361,146 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     signPanel(ctx, [{ text: 'VB-01', color: '#F0F8FF', size: 0.55 }, { text: 'VOLCANO BUNKER', color: PALETTE.stripe, size: 0.25 }], 5.2, 1.6, [0, gd.heightMeters + 2.4, outerZ - 0.02], Math.PI, { background: '#2B2F36', emissive: 0.25 });
   }
 
-  // ───────── 좌측 2층 에어락 방폭문 (2단계 인간 중형) ─────────
-  const ad = L.airlockDoor;
-  const airlockCollider = box(ctx, [0.3, ad.heightMeters, ad.widthMeters], [-halfW + 0.15, catY + ad.heightMeters / 2, ad.z], { material: m.steel, collider: 'fixture', name: 'AirlockBlastDoor' }).collider!;
+  // ───────── 좌측 2층 에어락 방폭문 (2단계 인간 중형, Step 8 개방 연동) ─────────
+  const airlockDoorGroup = new THREE.Group();
+  airlockDoorGroup.name = 'AirlockBlastDoorShutter';
+  airlockDoorGroup.position.set(-halfW + 0.15, catY + ad.heightMeters / 2, ad.z);
+  if (ctx.visuals) ctx.root.add(airlockDoorGroup);
+  const airlockCollider = fixedBox(ctx, [0.3, ad.heightMeters, ad.widthMeters], [-halfW + 0.15, catY + ad.heightMeters / 2, ad.z], new THREE.Euler(), 'fixture');
+  const airlockLedMat = m.lockedLed.clone();
+  let airlockLockedSign: THREE.Mesh | null = null;
+  let airlockUnlockedSign: THREE.Mesh | null = null;
   if (ctx.visuals) {
+    box(ctx, [0.3, ad.heightMeters, ad.widthMeters], [0, 0, 0], { material: m.steel, collider: 'none', parent: airlockDoorGroup, name: 'AirlockBlastDoor' });
     box(ctx, [0.36, 0.3, ad.widthMeters + 0.6], [-halfW + 0.18, catY + ad.heightMeters + 0.15, ad.z], { material: m.hazard, collider: 'none' });
     for (const side of [-1, 1]) box(ctx, [0.36, ad.heightMeters, 0.3], [-halfW + 0.18, catY + ad.heightMeters / 2, ad.z + side * (ad.widthMeters / 2 + 0.15)], { material: m.hazard, collider: 'none' });
-    // 원형 압력 바퀴 + 잠금 LED 띠
+    // 원형 압력 바퀴 + 잠금 LED 띠 (문짝과 함께 위로 올라간다)
     const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 24), m.darkSteel);
-    wheel.position.set(-halfW + 0.36, catY + ad.heightMeters * 0.5, ad.z);
+    wheel.position.set(0.21, 0, 0);
     wheel.rotation.y = Math.PI / 2;
-    ctx.root.add(wheel);
-    box(ctx, [0.08, 0.12, ad.widthMeters], [-halfW + 0.34, catY + ad.heightMeters - 0.2, ad.z], { material: m.lockedLed, collider: 'none', name: 'AirlockLockLed' });
-    signPanel(ctx, [
+    airlockDoorGroup.add(wheel);
+    box(ctx, [0.08, 0.12, ad.widthMeters], [0.19, ad.heightMeters / 2 - 0.2, 0], { material: airlockLedMat, collider: 'none', parent: airlockDoorGroup, name: 'AirlockLockLed' });
+    // 프레임 상단 고정 LED 스트립
+    box(ctx, [0.08, 0.12, ad.widthMeters], [-halfW + 0.34, catY + ad.heightMeters - 0.05, ad.z], { material: airlockLedMat, collider: 'none', name: 'AirlockFrameLed' });
+    airlockLockedSign = signPanel(ctx, [
       { text: 'LOCKED — EXOSUIT REQUIRED', color: PALETTE.locked, size: 0.3 },
       { text: '2단계 에어락 · 엑소슈트 탑승 후 개방', color: '#F0F8FF', size: 0.2 },
     ], 3.0, 0.72, [-halfW + 0.33, catY + ad.heightMeters + 0.75, ad.z], Math.PI / 2, { border: PALETTE.locked, emissive: 0.85 });
+    airlockUnlockedSign = signPanel(ctx, [
+      { text: 'UNLOCKED — SURFACE EXPEDITION', color: PALETTE.cyan, size: 0.3 },
+      { text: '2단계 에어락 개방 · 지상 탐사 준비 완료', color: '#F0F8FF', size: 0.2 },
+    ], 3.0, 0.72, [-halfW + 0.33, catY + ad.heightMeters + 0.75, ad.z], Math.PI / 2, { border: PALETTE.cyan, emissive: 0.95 });
+    if (airlockUnlockedSign) airlockUnlockedSign.visible = false;
+
+    // ── 에어락 바깥 외부 전망 데크 + 화산 지평선 연장부 (1.8m 눈높이 외부 조망용) ──
+    const extY = catY - 0.07;
+    box(ctx, [7.6, 0.14, 4.0], [-halfW - t - 3.6, extY, ad.z], { material: m.grate, name: 'AirlockExteriorDeck' });
+    // 외부 데크 안전 난간 (북·남·서쪽 끝 — 벽과 닿는 동쪽만 비움)
+    const deckX0 = -halfW - t;
+    const deckX1 = -halfW - t - 7.4;
+    const deckZ0 = ad.z - 2.0;
+    const deckZ1 = ad.z + 2.0;
+    const extRail = (rx0: number, rz0: number, rx1: number, rz1: number) => {
+      const len = Math.hypot(rx1 - rx0, rz1 - rz0);
+      const rotY = Math.atan2(-(rz1 - rz0), rx1 - rx0);
+      fixedBox(ctx, [len, railH, 0.06], [(rx0 + rx1) / 2, catY + railH / 2, (rz0 + rz1) / 2], new THREE.Euler(0, rotY, 0));
+      strut(ctx, { x: rx0, y: catY + railH, z: rz0 }, { x: rx1, y: catY + railH, z: rz1 }, 0.03, m.stripe);
+      strut(ctx, { x: rx0, y: catY + railH * 0.5, z: rz0 }, { x: rx1, y: catY + railH * 0.5, z: rz1 }, 0.025, m.steel);
+    };
+    extRail(deckX0, deckZ0, deckX1, deckZ0);
+    extRail(deckX0, deckZ1, deckX1, deckZ1);
+    extRail(deckX1, deckZ0, deckX1, deckZ1);
+    // 외부 지평선 연속 지형 (화산재 평원 + 원경 매몰 송전탑 실루엣, 시각 전용)
+    const ashApron = new THREE.Mesh(
+      new THREE.PlaneGeometry(140, 200).rotateX(-Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: '#BEB9B0', roughness: 0.96, metalness: 0 }),
+    );
+    ashApron.position.set(-halfW - 72, -ctx.origin.y - 0.04, -50);
+    ashApron.name = 'AirlockExteriorAshHorizon';
+    ctx.root.add(ashApron);
+    // 서북방 원경 매몰 송전탑 랜드마크 (문 열릴 때 지평선에 즉시 보임)
+    const pylon = new THREE.Group();
+    pylon.name = 'AirlockHorizonPylon';
+    pylon.position.set(-38, -ctx.origin.y, -26);
+    pylon.rotation.z = 0.14;
+    strut(ctx, { x: -1.4, y: 0, z: -1.4 }, { x: -0.3, y: 20, z: -0.3 }, 0.08, m.steel, pylon);
+    strut(ctx, { x: 1.4, y: 0, z: -1.4 }, { x: 0.3, y: 20, z: -0.3 }, 0.08, m.steel, pylon);
+    strut(ctx, { x: -1.4, y: 0, z: 1.4 }, { x: -0.3, y: 20, z: 0.3 }, 0.08, m.steel, pylon);
+    strut(ctx, { x: 1.4, y: 0, z: 1.4 }, { x: 0.3, y: 20, z: 0.3 }, 0.08, m.steel, pylon);
+    box(ctx, [7.5, 0.28, 0.28], [0, 15.2, 0], { material: m.steel, collider: 'none', parent: pylon });
+    box(ctx, [5.4, 0.25, 0.25], [0, 17.8, 0], { material: m.steel, collider: 'none', parent: pylon });
+    ctx.root.add(pylon);
+  } else {
+    // 헤드리스 물리 검증용 외부 데크 콜라이더
+    fixedBox(ctx, [7.6, 0.14, 4.0], [-halfW - t - 3.6, catY - 0.07, ad.z]);
   }
+
+  let airlockOpen = 0;
+  let airlockTarget = 0;
+  let airlockRate = 1;
+  let airlockUnlocked = false;
+  const airlockDoorBaseY = catY + ad.heightMeters / 2;
+  const airlockTravel = ad.heightMeters * 0.96;
+  const applyAirlock = () => {
+    const eased = airlockOpen * airlockOpen * (3 - 2 * airlockOpen);
+    airlockDoorGroup.position.y = airlockDoorBaseY + eased * airlockTravel;
+    const passable = airlockUnlocked && airlockOpen >= 0.45;
+    if (airlockCollider.isEnabled() === passable) airlockCollider.setEnabled(!passable);
+  };
+  const airlockController: AirlockController = {
+    get openAmount() {
+      return airlockOpen;
+    },
+    get isUnlocked() {
+      return airlockUnlocked;
+    },
+    get isOpen() {
+      return airlockOpen >= 0.99;
+    },
+    get lockLedHex() {
+      return `#${airlockLedMat.color.getHexString().toUpperCase()}`;
+    },
+    get colliderEnabled() {
+      return airlockCollider.isEnabled();
+    },
+    get doorwayWorld() {
+      return new THREE.Vector3(-halfW + ctx.origin.x, catY + ctx.origin.y, ad.z + ctx.origin.z);
+    },
+    unlockAndOpen(durationSec: number) {
+      airlockUnlocked = true;
+      airlockTarget = 1;
+      airlockRate = 1 / Math.max(1e-3, durationSec);
+      airlockLedMat.color.set(PALETTE.cyan);
+      airlockLedMat.emissive.set(PALETTE.cyan);
+      airlockLedMat.emissiveIntensity = 2.2;
+      if (airlockLockedSign) airlockLockedSign.visible = false;
+      if (airlockUnlockedSign) airlockUnlockedSign.visible = true;
+    },
+    setOpenProgress(amount01: number) {
+      airlockUnlocked = amount01 > 0;
+      airlockOpen = airlockTarget = Math.max(0, Math.min(1, amount01));
+      if (airlockUnlocked) {
+        airlockLedMat.color.set(PALETTE.cyan);
+        airlockLedMat.emissive.set(PALETTE.cyan);
+        if (airlockLockedSign) airlockLockedSign.visible = false;
+        if (airlockUnlockedSign) airlockUnlockedSign.visible = true;
+      }
+      applyAirlock();
+    },
+  };
+
   const airlock: IInteractable = {
-    diegeticPromptText: '[E] 에어락 방폭문 — LOCKED · EXOSUIT REQUIRED',
-    canInteract: true,
+    get diegeticPromptText() {
+      return airlockUnlocked ? '에어락 방폭문 — 개방 완료 (지상 탐사 통로)' : '[E] 에어락 방폭문 — LOCKED · EXOSUIT REQUIRED';
+    },
+    get canInteract() {
+      return !airlockUnlocked;
+    },
     onFocusEnter: () => undefined,
     onFocusExit: () => undefined,
-    interact: (_c: InteractionContext) => bus.publish('BunkerNotice', { text: '에어락 잠김 — 엑소슈트를 완성해 탑승해야 열립니다', tone: 'warn' }),
+    interact: (_c: InteractionContext) => {
+      if (!airlockUnlocked) bus.publish('BunkerNotice', { text: '에어락 잠김 — 엑소슈트를 완성해 탑승해야 열립니다', tone: 'warn' });
+    },
   };
   ctx.registerInteractable(airlockCollider, airlock);
 
@@ -387,10 +538,15 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     hatch,
     workLights,
     airlock,
+    airlockController,
     railings,
     stair: { steps: riserCount, riser, topX: stairTopX, z: sz },
     update: (dt, timeSec) => {
       hatch.update(dt, timeSec);
+      if (airlockTarget > airlockOpen) {
+        airlockOpen = Math.min(airlockTarget, airlockOpen + airlockRate * dt);
+        applyAirlock();
+      }
       if (trolley && hook) {
         // 크레인 트롤리가 천천히 레일을 오가며, 훅은 조금씩 오르내린다 (살아 있는 시설감)
         trolley.position.x = Math.sin(timeSec * 0.11) * (halfW - 3);

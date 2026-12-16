@@ -13,14 +13,16 @@ export interface ViewLayers {
   readonly droneViewmodel: boolean;
   readonly fpvHud: boolean;
   readonly bunkerHud: boolean;
+  readonly exosuitViewmodel: boolean;
 }
 
-export function resolveViewLayers(state: GameState, droneActive: boolean): ViewLayers {
+export function resolveViewLayers(state: GameState, droneActive: boolean, exosuitActive = false): ViewLayers {
   const view = GAME_STATE_POLICIES[state].view;
   return {
     fpvFeedPass: droneActive,
     droneViewmodel: droneActive,
     fpvHud: view === 'DroneFPV',
     bunkerHud: view === 'HumanFPS',
+    exosuitViewmodel: exosuitActive || state === 'STAGE1_FINALE_BOARDING',
   };
 }

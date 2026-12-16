@@ -11,9 +11,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AudioBandRouter } from './Audio/AudioBandRouter.ts';
 import { BunkerHangarAudio } from './Audio/BunkerHangarAudio.ts';
+import { Step8FinaleAndUpgradeAudio } from './Audio/Step8FinaleAndUpgradeAudio.ts';
 import { WorkshopProcessingAudio } from './Audio/WorkshopProcessingAudio.ts';
 import { Stage1ChiselAudio } from './Audio/Stage1ChiselAudio.ts';
 import { buildBunkerHangar } from './Bunker/BunkerHangar.ts';
+import { ExosuitBoardingFinaleController } from './Bunker/Finale/ExosuitBoardingFinaleController.ts';
 import { resolveViewLayers } from './Bunker/ViewLayers.ts';
 import { CarrySlotController } from './Bunker/Carry/CarrySlotController.ts';
 import { ConsoleLinkTransitionController } from './Bunker/Console/ConsoleLinkTransitionController.ts';
@@ -22,15 +24,18 @@ import { BunkerInteractionController } from './Bunker/Interaction/BunkerInteract
 import { GameState } from './Core/StateMachine/GameState.ts';
 import { loadBunkerHangarConfig } from './Data/Configs/BunkerHangarConfig.ts';
 import { Step5BunkerHarness } from './Debug/Step5BunkerHarness.ts';
+import { ExosuitBunkerRig } from './Rigs/Exosuit/ExosuitBunkerRig.ts';
+import { ExosuitViewmodel } from './Rigs/Exosuit/ExosuitViewmodel.ts';
+import { ExosuitVisorHud } from './Rigs/Exosuit/ExosuitVisorHud.ts';
 import { HumanBunkerRig } from './Rigs/Human/HumanBunkerRig.ts';
 import { EventBus } from './Core/Events/EventBus.ts';
 import type { GameEventMap } from './Core/Events/GameEvents.ts';
-import { evaluateFormula } from './Core/Formulas/FormulaDefinition.ts';
 import { GameStateManager } from './Core/StateMachine/GameStateManager.ts';
 import { RigRegistry } from './Core/StateMachine/RigRegistry.ts';
 import { StatePolicyBinder } from './Core/StateMachine/StatePolicyBinder.ts';
 import { loadChiselHarvestConfig } from './Data/Configs/ChiselHarvestConfig.ts';
-import { findUpgrade, loadStage1BalanceConfig, maxZoneHeatMultiplier } from './Data/Configs/ConfigLoader.ts';
+import { loadStage1BalanceConfig, maxZoneHeatMultiplier } from './Data/Configs/ConfigLoader.ts';
+import { loadUpgradesConfig, mergeUpgradesIntoBalance } from './Data/Configs/UpgradesConfig.ts';
 import { loadDroneRigConfig } from './Data/Configs/DroneRigConfig.ts';
 import { loadExosuitPartsConfig } from './Data/Configs/ExosuitPartsConfig.ts';
 import { loadExteriorZonesConfig } from './Data/Configs/ExteriorZonesConfig.ts';
@@ -39,6 +44,7 @@ import { BunkerInventory } from './Data/Models/BunkerInventory.ts';
 import { CargoHold } from './Data/Models/CargoHold.ts';
 import { PartProgressModel } from './Data/Models/PartProgressModel.ts';
 import { UpgradeLevels } from './Data/Models/UpgradeLevels.ts';
+import { UpgradeManager } from './Data/Models/UpgradeManager.ts';
 import { showVerifierOverlay } from './Debug/DebugOverlay.ts';
 import { runStep1Verification } from './Debug/Step1ArchitectureVerifier.ts';
 import { Step2DebugHarness } from './Debug/Step2DebugHarness.ts';
@@ -56,6 +62,8 @@ import { RestorationAndDockAudio } from './Audio/RestorationAndDockAudio.ts';
 import { RestorationViewHud } from './Bunker/Restoration/RestorationViewHud.ts';
 import { Step7RestorationHarness } from './Debug/Step7RestorationHarness.ts';
 import { runStep7Verification } from './Debug/Step7RestorationVerifier.ts';
+import { Step8FinaleHarness } from './Debug/Step8FinaleHarness.ts';
+import { runStep8Verification } from './Debug/Step8FinaleVerifier.ts';
 import { GAME_STATE_POLICIES } from './Core/StateMachine/GameState.ts';
 import { STEP3_NODE_PLACEMENTS } from './Debug/Step3NodeField.ts';
 import { BUNKER_HATCH_POSITION, DRONE_SPAWN, buildTestRangePhysics } from './Debug/Step2TestRange.ts';
@@ -87,16 +95,18 @@ async function boot(): Promise<void> {
   const rigs = new RigRegistry(bus);
   new StatePolicyBinder(bus, gsm, rigs);
   const audioRouter = new AudioBandRouter(bus);
-  const balance = loadStage1BalanceConfig();
+  const upgradesConfig = loadUpgradesConfig();
+  const balance = mergeUpgradesIntoBalance(loadStage1BalanceConfig(), upgradesConfig);
   const droneConfig = loadDroneRigConfig();
   const chiselConfig = loadChiselHarvestConfig();
   const nodesConfig = loadVolcanicNodesConfig();
   const upgrades = new UpgradeLevels(bus);
-  const effectAt = (upgradeId: string) => evaluateFormula(findUpgrade(balance, upgradeId).effectFormula, upgrades.levelOf(upgradeId));
-  const cargo = new CargoHold(bus, effectAt('CargoCapacity'));
   const zonesConfig = loadExteriorZonesConfig();
   const partsConfig = loadExosuitPartsConfig();
   const inventory = new BunkerInventory(bus);
+  const upgradeManager = new UpgradeManager(upgradesConfig, upgrades, inventory);
+  const effectAt = (upgradeId: string) => upgradeManager.evaluateEffectAt(upgradeId);
+  const cargo = new CargoHold(bus, effectAt('CargoCapacity'));
   const parts = new PartProgressModel(bus, console, partFieldOrigins(partsConfig));
   const exterior = new URLSearchParams(window.location.search).get('scene') !== 'testrange';
   const layout = exterior ? buildExteriorLayout(zonesConfig, partsConfig, nodesConfig) : null;
@@ -134,7 +144,7 @@ async function boot(): Promise<void> {
   const camera = new THREE.PerspectiveCamera(droneConfig.camera.fovDeg, window.innerWidth / window.innerHeight, 0.03, 900);
   // 카메라는 장면 직속: 매 프레임 활성 기체 눈 앵커(또는 콘솔 전환 자세)를 따라간다
   scene.add(camera);
-  const syncSpeed = () => drone.setSpeedMultiplier(effectAt('MoveSpeed'));
+  const syncSpeed = () => drone.setSpeedMultiplier(effectAt('MoveSpeed') / droneConfig.movement.baseMaxSpeed);
   syncSpeed();
   bus.subscribe('UpgradeLevelChanged', (e) => {
     if (e.upgradeId === 'MoveSpeed') syncSpeed();
@@ -151,6 +161,9 @@ async function boot(): Promise<void> {
   viewmodelScene.add(viewmodelSun);
   const viewmodel = new DroneViewmodel(droneConfig);
   viewmodelCamera.add(viewmodel.root);
+  const exosuitViewmodel = new ExosuitViewmodel();
+  viewmodelCamera.add(exosuitViewmodel.root);
+  exosuitViewmodel.root.visible = false;
 
   // ── FPV 피드 후처리 + 다이제틱 HUD ──
   const effects = new FpvEffectState(bus, droneConfig, maxZoneHeatMultiplier(balance));
@@ -159,9 +172,10 @@ async function boot(): Promise<void> {
   const hud = new FpvHud(app, bus, droneConfig, exterior ? EXTERIOR_HATCH_POSITION : BUNKER_HATCH_POSITION);
   const exteriorHud = new ExteriorHudLayer(hud.root, bus);
 
-  // ── Step 5 벙커 격납고 + 인간 1.8m 리그 (외부 탐사 모드에서만) ──
+  // ── Step 5 벙커 격납고 + 인간 1.8m 리그 + Step 8 엑소슈트 1.8m 리그 ──
   let bunkerAudio: BunkerHangarAudio | null = null;
   let workshopAudio: WorkshopProcessingAudio | null = null;
+  let step8Audio: Step8FinaleAndUpgradeAudio | null = null;
   const processingConfig = hangarConfig ? loadProcessingStationsConfig() : null;
   // Step 7: 파츠 복원대·조립 도크
   let restorationAudio: RestorationAndDockAudio | null = null;
@@ -172,11 +186,19 @@ async function boot(): Promise<void> {
   let carry: CarrySlotController | null = null;
   let interaction: BunkerInteractionController | null = null;
   let bunkerHud: BunkerHud | null = null;
+  let input: DesktopInput | null = null;
   const human = hangarConfig ? new HumanBunkerRig({ rapier: RAPIER, world, config: hangarConfig.humanRig, bus, parent: scene, initialState: gsm.current }) : null;
   if (human) {
     rigs.register(human);
     human.onFootstep.subscribe((e) => bunkerAudio?.playBunkerFootstep(e.intensity, e.sprinting));
   }
+  const exosuit = hangarConfig ? new ExosuitBunkerRig({ rapier: RAPIER, world, config: hangarConfig.humanRig, bus, parent: scene, initialState: gsm.current }) : null;
+  if (exosuit) {
+    rigs.register(exosuit);
+    exosuit.onFootstep.subscribe((e) => step8Audio?.playExosuitFootstep(e.intensity, e.sprinting));
+  }
+  const activeBunkerRig = () => (exosuit?.isActive ? exosuit : human);
+  const visorHud = new ExosuitVisorHud(app);
   const hangar = hangarConfig
     ? buildBunkerHangar({
         rapier: RAPIER,
@@ -199,10 +221,13 @@ async function boot(): Promise<void> {
           hooks: {
             gsm,
             camera: () => camera,
-            humanEye: () => human?.getCameraAnchor().node ?? null,
+            humanEye: () => activeBunkerRig()?.getCameraAnchor().node ?? null,
             carry: () => carry,
             audio: () => restorationAudio,
-            playerPosition: () => (human?.isActive ? human.interpolatedPosition : null),
+            playerPosition: () => {
+              const r = activeBunkerRig();
+              return r?.isActive ? r.interpolatedPosition : null;
+            },
           },
         },
         // Step 6: 2차 가공 공방 — RefineryYield 레벨, 오디오, 근접 회수(벙커 1인칭일 때만), 드론 출격 중 상태 기록
@@ -213,14 +238,31 @@ async function boot(): Promise<void> {
             audio: () => workshopAudio,
             gameState: () => gsm.current,
             collector: () => {
-              if (!human?.isActive || gsm.current !== GameState.BUNKER_FPS) return null;
-              collectorFeet.copy(human.interpolatedPosition);
-              const eye = human.getCameraAnchor().node;
+              const r = activeBunkerRig();
+              if (!r?.isActive || gsm.current !== GameState.BUNKER_FPS) return null;
+              collectorFeet.copy(r.interpolatedPosition);
+              const eye = r.getCameraAnchor().node;
               eye.updateWorldMatrix(true, false);
               eye.getWorldPosition(collectorHand);
               collectorHand.y -= 0.45;
               return { feet: collectorFeet, hand: collectorHand };
             },
+          },
+        },
+        // Step 8: 원본 수식 업그레이드 단말기
+        upgradeTerminal: {
+          manager: upgradeManager,
+          hooks: {
+            gsm,
+            activeEye: () => activeBunkerRig()?.getCameraAnchor().node ?? null,
+            isHoldingItem: () => carry?.isHoldingItem ?? false,
+            setMovementEnabled: (enabled) => activeBunkerRig()?.setMovementEnabled(enabled),
+            setCursorLocked: (locked) => {
+              if (locked) input?.requestLock();
+              else input?.releaseLock();
+            },
+            audio: () => step8Audio,
+            deny: () => bunkerAudio?.playDeny(),
           },
         },
       })
@@ -242,6 +284,7 @@ async function boot(): Promise<void> {
     if (!bunkerAudio && hangarConfig && audioRouter.inputNode) bunkerAudio = new BunkerHangarAudio(ctx, audioRouter.inputNode, hangarConfig.audio);
     if (!workshopAudio && processingConfig && audioRouter.inputNode) workshopAudio = new WorkshopProcessingAudio(ctx, audioRouter.inputNode, processingConfig.audio);
     if (!restorationAudio && restorationConfig && audioRouter.inputNode) restorationAudio = new RestorationAndDockAudio(ctx, audioRouter.inputNode, restorationConfig.audio);
+    if (!step8Audio && audioRouter.inputNode) step8Audio = new Step8FinaleAndUpgradeAudio(ctx, audioRouter.inputNode);
   };
   const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
   drone.cameraRig.punchRecoveryLambda = chiselConfig.impactFeel.cameraPunchRecoveryLambda;
@@ -268,7 +311,6 @@ async function boot(): Promise<void> {
   });
 
   // ── Step 4 외부 탐사: 3개 서브존 지형·랜드마크·석화 파츠·게이지·스캐너·귀환 ──
-  let input: DesktopInput | null = null;
   const expedition: ExteriorExpedition | null = layout
     ? buildExteriorExpedition({
         rapier: RAPIER,
@@ -293,22 +335,44 @@ async function boot(): Promise<void> {
     : null;
   if (expedition) scene.add(expedition.root);
 
-  // ── Step 5 양손 운반 + 시선 상호작용 + 콘솔 링크 전환 ──
+  // ── Step 5 양손 운반 + 시선 상호작용 + 콘솔 링크 전환 + Step 8 피날레 ──
+  let finale: ExosuitBoardingFinaleController | null = null;
   if (human && hangar && hangarConfig && expedition) {
     const heavy = (kind: string) => kind === 'CarryablePart';
+    const holderProxy = {
+      eyeRay: (o: THREE.Vector3, f: THREE.Vector3) => activeBunkerRig()!.eyeRay(o, f),
+      get yaw() {
+        return activeBunkerRig()!.yaw;
+      },
+      get yawRate() {
+        return activeBunkerRig()!.yawRate;
+      },
+      get pitchRate() {
+        return activeBunkerRig()!.pitchRate;
+      },
+      get currentBobOffset() {
+        return activeBunkerRig()!.currentBobOffset;
+      },
+      get physicsCollider() {
+        return activeBunkerRig()!.physicsCollider;
+      },
+      get isActive() {
+        return activeBunkerRig()!.isActive;
+      },
+    };
     carry = new CarrySlotController({
       rapier: RAPIER,
       world,
       bus,
       config: hangarConfig.humanRig,
-      holder: human,
+      holder: holderProxy,
       anchorParent: viewmodelCamera,
       camera,
       onPickup: (item) => bunkerAudio?.playPickup(heavy(item.carryKind)),
       onPutDown: (item) => bunkerAudio?.playPutDown(heavy(item.carryKind)),
       onDeny: () => bunkerAudio?.playDeny(),
     });
-    interaction = new BunkerInteractionController({ rapier: RAPIER, world, bus, gsm, config: hangarConfig.humanRig, registry: hangar.registry, carry, sight: human });
+    interaction = new BunkerInteractionController({ rapier: RAPIER, world, bus, gsm, config: hangarConfig.humanRig, registry: hangar.registry, carry, sight: holderProxy });
     link = new ConsoleLinkTransitionController({
       bus,
       gsm,
@@ -328,10 +392,28 @@ async function boot(): Promise<void> {
       audio: () => bunkerAudio,
     });
     bunkerHud = new BunkerHud(app, bus, gsm.current, inventory.currencySnapshot());
+    finale = new ExosuitBoardingFinaleController({
+      bus,
+      gsm,
+      rigs,
+      audioRouter,
+      camera,
+      dock: hangar.dock,
+      airlock: hangar.structure.airlockController,
+      viewmodel: exosuitViewmodel,
+      visorHud,
+      audio: () => step8Audio,
+      beforeStart: () => {
+        hangar.upgradeTerminal.snapExit();
+        interaction?.clearFocus();
+      },
+      onExosuitLandingRecoil: (m) => exosuit?.applyLandingRecoil(m),
+    });
   }
   const restorationHud = hangar ? new RestorationViewHud(app, bus, gsm.current) : null;
   const restorationView = () => gsm.current === GameState.PART_RESTORATION_VIEW && hangar !== null;
-  const humanControl = () => (human?.isActive ?? false) && gsm.current === GameState.BUNKER_FPS;
+  const terminalView = () => hangar?.upgradeTerminal.isFocused ?? false;
+  const humanControl = () => (activeBunkerRig()?.isActive ?? false) && gsm.current === GameState.BUNKER_FPS && !terminalView();
 
   // ── 입력 ──
   let keyboardMove = { forward: 0, right: 0 };
@@ -339,7 +421,9 @@ async function boot(): Promise<void> {
   let harvestHarness: Step3HarvestHarness | null = null;
   input = new DesktopInput(renderer.domElement, {
     onLook: (dx, dy) => {
-      if (human?.isActive) human.applyLookDelta(dx, dy);
+      if (terminalView()) return;
+      if (exosuit?.isActive) exosuit.applyLookDelta(dx, dy);
+      else if (human?.isActive) human.applyLookDelta(dx, dy);
       else drone.cameraRig.applyLookDelta(dx, dy);
     },
     onMove: (forward, right) => {
@@ -348,6 +432,7 @@ async function boot(): Promise<void> {
     // 누르는 순간 1타, 누르고 있으면 1/HitsPerSec 주기로 개별 스트로크 (지속 드릴 아님)
     onPrimary: () => {
       unlockAudio();
+      if (terminalView()) return;
       // 벙커 1인칭: 좌클릭 = 상호작용 (E와 같음)
       if (humanControl()) {
         interaction?.press();
@@ -363,6 +448,10 @@ async function boot(): Promise<void> {
       expedition?.director.scan(drone.interpolatedPosition);
     },
     onKey: (e) => {
+      if (terminalView()) {
+        hangar?.upgradeTerminal.handleKey(e.code);
+        return;
+      }
       if (humanControl()) {
         if (e.code === 'KeyE' && !e.repeat) interaction?.press();
         if (e.code === 'KeyG' && !e.repeat) carry?.drop();
@@ -372,14 +461,22 @@ async function boot(): Promise<void> {
       if (e.code === 'KeyQ') expedition.director.scan(drone.interpolatedPosition);
       if (e.code === 'KeyC') expedition.director.useCoolant();
     },
-    // 시작 안내(클릭해서 잠금)는 잠금이 필요한 상태에서만: 정밀 복원 시점은 자유 커서가 정상이다
-    onPointerLockChange: (locked) => harness?.setPointerLocked(locked || !GAME_STATE_POLICIES[gsm.current].cursorLocked),
-    // Step 7: 자유 커서 — 좌클릭 드래그 = 열선 박리·집게/스위치 클릭, 우클릭 드래그 = 턴테이블 회전
+    // 시작 안내(클릭해서 잠금)는 잠금이 필요한 상태에서만: 정밀 복원·단말기 포커스 시점은 자유 커서가 정상이다
+    onPointerLockChange: (locked) => harness?.setPointerLocked(locked || !GAME_STATE_POLICIES[gsm.current].cursorLocked || terminalView()),
+    // Step 7/8: 자유 커서 — 단말기 3D 클릭 OR 복원대 열선 박리·집게/스위치 클릭
     onCursorDown: (x, y, button) => {
       unlockAudio();
+      if (terminalView()) {
+        hangar!.upgradeTerminal.pointerDown(x, y, button, camera);
+        return;
+      }
       if (restorationView()) hangar!.bench.pointerDown(x, y, button);
     },
     onCursorMove: (x, y, movementX) => {
+      if (terminalView()) {
+        hangar!.upgradeTerminal.pointerMove(x, y, camera);
+        return;
+      }
       if (restorationView()) hangar!.bench.pointerMove(x, y, movementX);
     },
     onCursorUp: (button) => hangar?.bench.pointerUp(button),
@@ -389,7 +486,7 @@ async function boot(): Promise<void> {
     const policy = GAME_STATE_POLICIES[e.current];
     if (!policy.cursorLocked) input?.releaseLock();
     else if (e.previous === GameState.PART_RESTORATION_VIEW) input?.requestLock();
-    harness?.setPointerLocked((input?.isLocked ?? false) || !policy.cursorLocked);
+    harness?.setPointerLocked((input?.isLocked ?? false) || !policy.cursorLocked || terminalView());
   });
   // 브라우저 자동재생 규칙: 사용자 입력(키·클릭) 뒤에만 AudioContext를 만든다
   window.addEventListener('keydown', unlockAudio, { once: true });
@@ -434,6 +531,13 @@ async function boot(): Promise<void> {
     step5 && hangar && human && carry && restorationConfig && bunkerHud && restorationHud
       ? new Step7RestorationHarness({ bus, gsm, hangar, carry, human, bunker: step5, parts, partsConfig, hud: restorationHud, config: restorationConfig, audio: () => restorationAudio, camera })
       : null;
+  const step8 =
+    hangar && human && exosuit && finale && expedition
+      ? new Step8FinaleHarness({
+          bus, gsm, rigs, audioRouter, upgradeManager, inventory, parts, hangar, human, exosuit, drone,
+          droneViewmodel: viewmodel, harvest, expedition, exosuitViewmodel, visorHud, finale, camera,
+        })
+      : null;
   renderer.domElement.addEventListener('pointerdown', unlockAudio, { once: true });
   if (human && hangar && hangarConfig) {
     // Step 5: 벙커 격납고 시작 위치에 1.8m 인간으로 선다 (드론은 콘솔 링크 때 활성화)
@@ -475,29 +579,40 @@ async function boot(): Promise<void> {
     // Step 7: 정밀 복원 시점의 A·D = 턴테이블 회전 (이동은 상태 정책이 잠근다)
     hangar?.bench.setRotateAxis(restorationView() ? (step7?.scriptedRotate ?? keyboardMove.right) : 0);
     human?.setMoveInput(step5?.scriptedMove ?? { ...keyboardMove, sprint: input!.isKeyDown('ShiftLeft') || input!.isKeyDown('ShiftRight') });
+    exosuit?.setMoveInput(step8?.scriptedExosuitMove ?? { ...keyboardMove, sprint: input!.isKeyDown('ShiftLeft') || input!.isKeyDown('ShiftRight') });
     harvest.beforePhysics(simDt, simElapsed);
     accumulator += simDt;
     while (accumulator >= FIXED_DT) {
       drone.fixedUpdate(FIXED_DT);
       human?.fixedUpdate(FIXED_DT);
+      exosuit?.fixedUpdate(FIXED_DT);
       world.step();
       accumulator -= FIXED_DT;
     }
     drone.update(simDt, accumulator / FIXED_DT, simElapsed);
     human?.update(simDt, accumulator / FIXED_DT);
+    exosuit?.update(simDt, accumulator / FIXED_DT);
     harvest.afterPhysics(simDt, simElapsed);
     expedition?.update(simDt, dt, elapsed, drone.interpolatedPosition);
     simElapsed += simDt;
 
-    // Step 5 벙커: 콘솔 링크 전환 → 상호작용 → 운반 → 격납고 애니메이션·조명
+    // Step 5/8 벙커: 콘솔 링크 전환 → 피날레 → 상호작용 → 운반 → 격납고(단말기 포함)
     link?.update(dt);
+    finale?.update(dt);
     interaction?.update(dt);
     carry?.update(dt);
-    hangar?.update(dt, elapsed, human?.isActive ?? false);
+    const activeRigPos = exosuit?.isActive ? exosuit.interpolatedPosition : human?.isActive ? human.interpolatedPosition : null;
+    const insideBunker = activeRigPos ? hangar?.containsWorldPoint(activeRigPos) ?? false : false;
+    hangar?.update(dt, elapsed, insideBunker);
 
-    // 시점 감독: 복원대 포커스 → 콘솔 전환 덮어쓰기 → 활성 기체의 눈 앵커
-    const benchOverride = hangar?.bench.cameraOverride;
-    const override = benchOverride?.active ? benchOverride : link?.cameraOverride;
+    // 시점 감독: 피날레 원테이크 → 단말기 포커스 → 복원대 포커스 → 콘솔 전환 → 활성 기체의 눈 앵커
+    const override = finale?.cameraOverride.active
+      ? finale.cameraOverride
+      : hangar?.upgradeTerminal.cameraOverride.active
+        ? hangar.upgradeTerminal.cameraOverride
+        : hangar?.bench.cameraOverride.active
+          ? hangar.bench.cameraOverride
+          : link?.cameraOverride;
     let targetFov = camera.fov;
     if (override?.active) {
       camera.position.copy(override.position);
@@ -518,15 +633,29 @@ async function boot(): Promise<void> {
     }
     camera.updateMatrixWorld();
     viewmodelCamera.quaternion.copy(camera.quaternion);
-    const humanView = human?.isActive ?? false;
+    const humanView = (human?.isActive ?? false) || (exosuit?.isActive ?? false);
     const viewmodelFov = humanView && hangarConfig ? hangarConfig.humanRig.camera.fovDeg : droneConfig.camera.viewmodelFovDeg;
     if (viewmodelCamera.fov !== viewmodelFov) {
       viewmodelCamera.fov = viewmodelFov;
       viewmodelCamera.updateProjectionMatrix();
     }
     // 비활성 기체의 흔적을 남기지 않는다: 드론 치즐 뷰모델·FPV 피드 셰이더는 드론이 활성일 때만
-    const layers = resolveViewLayers(gsm.current, drone.isActive);
+    const layers = resolveViewLayers(gsm.current, drone.isActive, exosuit?.isActive ?? false);
     viewmodel.root.visible = layers.droneViewmodel;
+    exosuitViewmodel.root.visible = layers.exosuitViewmodel;
+    if (layers.exosuitViewmodel) {
+      exosuitViewmodel.update(dt, {
+        yawRate: exosuit?.yawRate ?? 0,
+        pitchRate: exosuit?.pitchRate ?? 0,
+        horizontalSpeed: exosuit?.horizontalSpeed ?? 0,
+        maxSpeed: exosuit?.maxSpeed ?? 4.1,
+        bobOffset: exosuit?.currentBobOffset ?? 0,
+        timeSec: elapsed,
+      });
+    }
+    if (exosuit?.isActive) {
+      visorHud.update(exosuit.yaw, insideBunker);
+    }
     post.setFeedEnabled(layers.fpvFeedPass || !hangar);
     if (humanView) hangar?.console.renderPreview(renderer, scene, dt, 0.1);
     bunkerHud?.update(dt);
@@ -555,16 +684,25 @@ async function boot(): Promise<void> {
   });
 }
 
-/** Step 1~7 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
+/** Step 1~8 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
 async function runVerifiers(): Promise<void> {
+  const yieldTurn = () => new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   const step1 = runStep1Verification(console);
+  await yieldTurn();
   const step2 = await runStep2Verification(console);
+  await yieldTurn();
   const step3 = await runStep3Verification(console);
+  await yieldTurn();
   const step4 = await runStep4Verification(console);
+  await yieldTurn();
   const step5 = await runStep5Verification(console);
+  await yieldTurn();
   const step6 = await runStep6Verification(console);
+  await yieldTurn();
   const step7 = await runStep7Verification(console);
-  for (const report of [step1, step2, step3, step4, step5, step6, step7]) if (!report.pass) showVerifierOverlay(report);
+  await yieldTurn();
+  const step8 = await runStep8Verification(console);
+  for (const report of [step1, step2, step3, step4, step5, step6, step7, step8]) if (!report.pass) showVerifierOverlay(report);
 }
 
 void boot();

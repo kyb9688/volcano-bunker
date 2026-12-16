@@ -79,7 +79,7 @@ export class ConveyorSocketFlange implements IAttachableConveyorSocket {
 
 export interface HangarWorkshops {
   readonly sockets: readonly ConveyorSocketFlange[];
-  readonly terminal: IInteractable;
+  readonly terminal: IInteractable | null;
   update(dt: number, timeSec: number): void;
 }
 
@@ -87,6 +87,8 @@ export interface HangarWorkshopsDeps {
   readonly bus: GameEventBus;
   readonly parts: PartProgressModel;
   readonly depositToBin: (type: RawMaterialType, amount: number) => void;
+  /** Step 8: true면 다이제틱 3D 강화 단말기(DiegeticUpgradeTerminal)가 자리와 콜라이더를 전담한다. */
+  readonly skipPlaceholderTerminal?: boolean;
 }
 
 export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorkshopsDeps): HangarWorkshops {
@@ -164,28 +166,31 @@ export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorksh
     ], 2.4, 0.52, [-halfW + 0.02, 2.4, wl.benchZ], Math.PI / 2, { border: PALETTE.cyan, emissive: 0.6 });
   }
 
-  // ───────── 다이제틱 강화 단말기 프레임 ─────────
-  const [ux, , uz] = L.upgradeTerminal.position;
-  const terminalBody = box(ctx, [1.3, 1.7, 0.55], [ux, 0.85, uz], { material: m.darkSteel, collider: 'fixture', name: 'UpgradeTerminalAnchor' });
+  // ───────── 다이제틱 강화 단말기 프레임 (Step 8 미사용 시 임시 자리) ─────────
   let terminalScreen: THREE.MeshStandardMaterial | null = null;
-  if (ctx.visuals) {
-    box(ctx, [1.1, 0.7, 0.06], [ux, 1.95, uz + 0.1], { material: m.steel, collider: 'none' });
-    terminalScreen = new THREE.MeshStandardMaterial({ color: '#0B1A1D', emissive: PALETTE.cyan, emissiveIntensity: 0.15, roughness: 0.3, toneMapped: false });
-    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.58), terminalScreen);
-    screen.position.set(ux, 1.95, uz + 0.135);
-    ctx.root.add(screen);
-    signPanel(ctx, [{ text: 'UPGRADE LINK // STANDBY', color: PALETTE.cyan, size: 0.34 }, { text: '강화 단말기 · 전원 대기', color: '#F0F8FF', size: 0.26 }], 0.94, 0.28, [ux, 1.95, uz + 0.14], 0, { background: '#071214', emissive: 0.9 });
-    box(ctx, [1.2, 0.08, 0.5], [ux, 1.2, uz + 0.4], { material: m.steel, collider: 'none', rotX: -0.3 });
+  let terminal: IInteractable | null = null;
+  if (!deps.skipPlaceholderTerminal) {
+    const [ux, , uz] = L.upgradeTerminal.position;
+    const terminalBody = box(ctx, [1.3, 1.7, 0.55], [ux, 0.85, uz], { material: m.darkSteel, collider: 'fixture', name: 'UpgradeTerminalAnchor' });
+    if (ctx.visuals) {
+      box(ctx, [1.1, 0.7, 0.06], [ux, 1.95, uz + 0.1], { material: m.steel, collider: 'none' });
+      terminalScreen = new THREE.MeshStandardMaterial({ color: '#0B1A1D', emissive: PALETTE.cyan, emissiveIntensity: 0.15, roughness: 0.3, toneMapped: false });
+      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.58), terminalScreen);
+      screen.position.set(ux, 1.95, uz + 0.135);
+      ctx.root.add(screen);
+      signPanel(ctx, [{ text: 'UPGRADE LINK // STANDBY', color: PALETTE.cyan, size: 0.34 }, { text: '강화 단말기 · 전원 대기', color: '#F0F8FF', size: 0.26 }], 0.94, 0.28, [ux, 1.95, uz + 0.14], 0, { background: '#071214', emissive: 0.9 });
+      box(ctx, [1.2, 0.08, 0.5], [ux, 1.2, uz + 0.4], { material: m.steel, collider: 'none', rotX: -0.3 });
+    }
+    const terminalHighlight = new FocusHighlighter([terminalBody.mesh], cfg.humanRig.interaction.focusEmissiveBoost);
+    terminal = {
+      diegeticPromptText: '[E] 다이제틱 강화 단말기 — 전원 대기',
+      canInteract: true,
+      onFocusEnter: () => terminalHighlight.set(true),
+      onFocusExit: () => terminalHighlight.set(false),
+      interact: () => deps.bus.publish('BunkerNotice', { text: '강화 단말기 전원 대기 중 — 가공 재화 공급 라인 연결 필요', tone: 'info' }),
+    };
+    if (terminalBody.collider) ctx.registerInteractable(terminalBody.collider, terminal);
   }
-  const terminalHighlight = new FocusHighlighter([terminalBody.mesh], cfg.humanRig.interaction.focusEmissiveBoost);
-  const terminal: IInteractable = {
-    diegeticPromptText: '[E] 다이제틱 강화 단말기 — 전원 대기',
-    canInteract: true,
-    onFocusEnter: () => terminalHighlight.set(true),
-    onFocusExit: () => terminalHighlight.set(false),
-    interact: () => deps.bus.publish('BunkerNotice', { text: '강화 단말기 전원 대기 중 — 가공 재화 공급 라인 연결 필요', tone: 'info' }),
-  };
-  if (terminalBody.collider) ctx.registerInteractable(terminalBody.collider, terminal);
 
   return {
     sockets,

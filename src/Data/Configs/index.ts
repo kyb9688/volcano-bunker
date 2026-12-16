@@ -9,3 +9,4 @@ export * from './ExosuitPartsConfig.ts';
 export * from './BunkerHangarConfig.ts';
 export * from './ProcessingStationsConfig.ts';
 export * from './PartRestorationConfig.ts';
+export * from './UpgradesConfig.ts';

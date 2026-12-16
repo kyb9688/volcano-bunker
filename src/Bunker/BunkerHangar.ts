@@ -41,6 +41,11 @@ import { PartRestorationBench } from './Restoration/PartRestorationBench.ts';
 import type { RestorationHooks } from './Restoration/PartRestorationBench.ts';
 import { loadPartRestorationConfig } from '../Data/Configs/PartRestorationConfig.ts';
 import type { PartRestorationConfig } from '../Data/Configs/PartRestorationConfig.ts';
+import { loadUpgradesConfig } from '../Data/Configs/UpgradesConfig.ts';
+import { UpgradeLevels } from '../Data/Models/UpgradeLevels.ts';
+import { UpgradeManager } from '../Data/Models/UpgradeManager.ts';
+import { DiegeticUpgradeTerminal } from './Upgrade/DiegeticUpgradeTerminal.ts';
+import type { UpgradeTerminalHooks } from './Upgrade/DiegeticUpgradeTerminal.ts';
 
 export interface BunkerHangarOptions {
   readonly rapier: typeof RAPIER;
@@ -63,6 +68,8 @@ export interface BunkerHangarOptions {
   readonly processing?: { readonly config?: ProcessingStationsConfig; readonly hooks?: WorkshopHooks };
   /** Step 7 파츠 복원대·조립 도크 설정·외부 연결 (상태 머신·카메라·손·오디오). */
   readonly restoration?: { readonly config?: PartRestorationConfig; readonly hooks?: RestorationHooks & DockHooks };
+  /** Step 8 원본 수식 업그레이드 매니저 + 다이제틱 단말기 훅. */
+  readonly upgradeTerminal?: { readonly manager?: UpgradeManager; readonly hooks?: UpgradeTerminalHooks };
 }
 
 export interface BunkerHangar {
@@ -76,6 +83,7 @@ export interface BunkerHangar {
   readonly bin: BunkerRecoveryBin;
   readonly processing: ProcessingWorkshop;
   readonly console: DroneControlConsole;
+  readonly upgradeTerminal: DiegeticUpgradeTerminal;
   readonly colliders: readonly RAPIER.Collider[];
   /** 0 = 외부 조명, 1 = 벙커 실내 조명 (댐핑된 현재값). */
   readonly lightingBlend: number;
@@ -119,7 +127,19 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   const restorationHooks = o.restoration?.hooks ?? {};
   const dock = new ExosuitAssemblyDock({ ctx, bus: o.bus, parts: o.parts, partsConfig: o.partsConfig, config: restorationConfig, hooks: restorationHooks, deny: o.deny });
   const bench = new PartRestorationBench({ ctx, bus: o.bus, parts: o.parts, partsConfig: o.partsConfig, config: restorationConfig, hooks: restorationHooks, deny: o.deny });
-  const workshops = buildHangarWorkshops(ctx, { bus: o.bus, parts: o.parts, depositToBin: (type, amount) => o.inventory.depositToBin(type, amount) });
+  const workshops = buildHangarWorkshops(ctx, { bus: o.bus, parts: o.parts, depositToBin: (type, amount) => o.inventory.depositToBin(type, amount), skipPlaceholderTerminal: true });
+  const upgradeManager = o.upgradeTerminal?.manager ?? new UpgradeManager(loadUpgradesConfig(), new UpgradeLevels(o.bus), o.inventory);
+  const upgradeTerminal = new DiegeticUpgradeTerminal({
+    ctx,
+    bus: o.bus,
+    upgrades: upgradeManager,
+    inventory: o.inventory,
+    hooks: {
+      isHoldingItem: o.console.isHoldingItem,
+      deny: o.deny,
+      ...o.upgradeTerminal?.hooks,
+    },
+  });
   const propContext: CarryPropContext = { rapier: o.rapier, world: o.world, items: cfg.items, worldParent: o.propParent, visuals };
   const bin = new BunkerRecoveryBin({ ctx, bus: o.bus, inventory: o.inventory, parts: o.parts, partsConfig: o.partsConfig, registry, propContext });
   // Step 6: 우측 공방 받침대 위 2차 가공 설비 3종 (회수함 바구니 → 호퍼, 바닥 자석 소켓 → 설비 대기열)
@@ -167,6 +187,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
     bin,
     processing,
     console: consoleUnit,
+    upgradeTerminal,
     colliders,
     get lightingBlend() {
       return blend;
@@ -187,6 +208,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       bench.update(dt, timeSec);
       workshops.update(dt, timeSec);
       consoleUnit.update(dt, timeSec);
+      upgradeTerminal.update(dt, timeSec);
       bin.syncVisuals();
       blend += ((insideBunker ? 1 : 0) - blend) * evaluateDampingAlpha(cfg.lighting.lightingBlendLambda, dt);
       const L = cfg.lighting;

@@ -9,6 +9,7 @@ import { runStep4Verification } from './Step4ExteriorVerifier.ts';
 import { runStep5Verification } from './Step5BunkerVerifier.ts';
 import { runStep6Verification } from './Step6WorkshopVerifier.ts';
 import { runStep7Verification } from './Step7RestorationVerifier.ts';
+import { runStep8Verification } from './Step8FinaleVerifier.ts';
 
 const step1 = runStep1Verification(console);
 const step2 = await runStep2Verification(console);
@@ -17,5 +18,6 @@ const step4 = await runStep4Verification(console);
 const step5 = await runStep5Verification(console);
 const step6 = await runStep6Verification(console);
 const step7 = await runStep7Verification(console);
+const step8 = await runStep8Verification(console);
 const nodeProcess = (globalThis as { process?: { exitCode?: number } }).process;
-if (nodeProcess) nodeProcess.exitCode = step1.pass && step2.pass && step3.pass && step4.pass && step5.pass && step6.pass && step7.pass ? 0 : 1;
+if (nodeProcess) nodeProcess.exitCode = step1.pass && step2.pass && step3.pass && step4.pass && step5.pass && step6.pass && step7.pass && step8.pass ? 0 : 1;

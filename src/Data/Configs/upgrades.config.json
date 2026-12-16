@@ -1,0 +1,106 @@
+{
+  "upgrades": [
+    {
+      "upgradeId": "ChiselPower",
+      "displayName": "공압 치즐 파쇄 출력",
+      "description": "치즐 타격 데미지 증가 (Lv.4 양팔 교대 연타 / Lv.7 고열 치즐 언락)",
+      "formulaType": "LinearMultiplier",
+      "baseValue": 12.0,
+      "factorOrStep": 0.35,
+      "maxLevel": 10,
+      "costs": [
+        { "currency": "RebuildAlloy", "baseCost": 2, "growthRate": 1.55 }
+      ],
+      "milestones": [
+        { "level": 4, "label": "TIER 2: 양팔 고속 교대 연타 해금" },
+        { "level": 7, "label": "TIER 3: 고열 치즐 및 인접 균열 전이 해금" }
+      ]
+    },
+    {
+      "upgradeId": "ChiselAttackSpeed",
+      "displayName": "공압 피스톤 연타 속도",
+      "description": "초당 타격 횟수(Hits/Sec) 증가",
+      "formulaType": "LinearMultiplier",
+      "baseValue": 2.2,
+      "factorOrStep": 0.12,
+      "maxLevel": 8,
+      "costs": [
+        { "currency": "RebuildAlloy", "baseCost": 2, "growthRate": 1.50 }
+      ]
+    },
+    {
+      "upgradeId": "DroneBatteryMax",
+      "displayName": "고밀도 드론 배터리 셀",
+      "description": "외부 출격 최대 생존 게이지 용량 확장",
+      "formulaType": "LinearMultiplier",
+      "baseValue": 100.0,
+      "factorOrStep": 0.28,
+      "maxLevel": 8,
+      "costs": [
+        { "currency": "ThermalCell", "baseCost": 2, "growthRate": 1.52 }
+      ]
+    },
+    {
+      "upgradeId": "ThermalCooling",
+      "displayName": "능동 방열 및 냉각 저항",
+      "description": "심층 열기 구역의 게이지 소모 저항 계수(CoolingResistFactor) 상승",
+      "formulaType": "AdditiveStep",
+      "baseValue": 0.0,
+      "factorOrStep": 0.25,
+      "maxLevel": 8,
+      "costs": [
+        { "currency": "ThermalCell", "baseCost": 2, "growthRate": 1.48 },
+        { "currency": "CoolantCartridge", "baseCost": 1, "growthRate": 1.40 }
+      ]
+    },
+    {
+      "upgradeId": "CargoCapacity",
+      "displayName": "드론 자석 적재함 확장",
+      "description": "1회 출격 시 운반 가능한 최대 원자재 중량 증가",
+      "formulaType": "AdditiveStep",
+      "baseValue": 12,
+      "factorOrStep": 4,
+      "maxLevel": 8,
+      "costs": [
+        { "currency": "RebuildAlloy", "baseCost": 2, "growthRate": 1.45 }
+      ]
+    },
+    {
+      "upgradeId": "MoveSpeed",
+      "displayName": "경량 호버 추진기 출력",
+      "description": "드론 수평 이동 및 귀환 속도 증가",
+      "formulaType": "LinearMultiplier",
+      "baseValue": 5.2,
+      "factorOrStep": 0.08,
+      "maxLevel": 6,
+      "costs": [
+        { "currency": "RebuildAlloy", "baseCost": 3, "growthRate": 1.50 }
+      ]
+    },
+    {
+      "upgradeId": "PartScannerRange",
+      "displayName": "지하 파츠 스캐너 공명 반경",
+      "description": "Q키 스캐너 파동의 매몰 파츠 및 고순도 광석 탐지 반경 확장",
+      "formulaType": "AdditiveStep",
+      "baseValue": 28.0,
+      "factorOrStep": 12.0,
+      "maxLevel": 6,
+      "costs": [
+        { "currency": "ThermalCell", "baseCost": 1, "growthRate": 1.45 }
+      ]
+    },
+    {
+      "upgradeId": "RefineryYield",
+      "displayName": "2차 가공 정련 수율 최적화",
+      "description": "용광로·열추출기·화학 정제기의 배치당 최종 재화 산출 배율 증가",
+      "formulaType": "LinearMultiplier",
+      "baseValue": 1.0,
+      "factorOrStep": 0.15,
+      "maxLevel": 8,
+      "costs": [
+        { "currency": "RebuildAlloy", "baseCost": 3, "growthRate": 1.55 },
+        { "currency": "ThermalCell", "baseCost": 2, "growthRate": 1.55 }
+      ]
+    }
+  ]
+}

@@ -97,7 +97,15 @@ export class DesktopInput {
   }
 
   requestLock(): void {
-    if (!this.isLocked) void this.canvas.requestPointerLock();
+    if (this.isLocked) return;
+    try {
+      const req = this.canvas.requestPointerLock() as unknown;
+      if (req && typeof (req as Promise<unknown>).catch === 'function') {
+        (req as Promise<unknown>).catch(() => {});
+      }
+    } catch {
+      // 포인터 잠금이 허용되지 않는 뷰포트/헤드리스 환경에서도 미처리 예외를 남기지 않는다.
+    }
   }
 
   releaseLock(): void {

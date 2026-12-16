@@ -95,6 +95,13 @@ export class ExosuitAssemblyDock {
   private readonly leverKnob: THREE.MeshStandardMaterial;
   private readonly sparksOrange: ParticleEmitter | null;
   private readonly sparksCyan: ParticleEmitter | null;
+  private readonly steamEmitter: ParticleEmitter | null;
+  private readonly cradleGroup = new THREE.Group();
+  private readonly dorsalLeftPivot = new THREE.Group();
+  private readonly dorsalRightPivot = new THREE.Group();
+  private readonly chainGroup = new THREE.Group();
+  private readonly lockPinsGroup = new THREE.Group();
+  private readonly interiorSpineLed: THREE.MeshStandardMaterial | null;
   private readonly leverHighlight: FocusHighlighter;
   private readonly platformTop = 0.28;
   private heldPartId: ExosuitPartId | null = null;
@@ -104,6 +111,12 @@ export class ExosuitAssemblyDock {
   private completeFired = false;
   private coverT = 0;
   private leverPull = 0;
+  private leverLatched = false;
+  private leverLatchedDeg = 0;
+  private dorsalOpen01 = 0;
+  private cradleYaw = 0;
+  private harnessRelease01 = 0;
+  private mountedAttachedToCradle = false;
 
   private boltLog: ExosuitPartId[] = [];
 
@@ -141,20 +154,46 @@ export class ExosuitAssemblyDock {
     const shoulderY = chest.localPos[1] + chest.scale[1] / 2 - 0.04;
     const neckY = helmet.localPos[1] - helmet.scale[1] / 2;
     const shoulderX = chest.scale[0] / 2 + 0.04;
+    this.cradleGroup.name = 'ExosuitCradle';
+    f.group.add(this.cradleGroup);
+    f.group.add(this.chainGroup);
+    f.group.add(this.lockPinsGroup);
+    this.interiorSpineLed = ctx.visuals
+      ? new THREE.MeshStandardMaterial({ color: PALETTE.cyan, emissive: PALETTE.cyan, emissiveIntensity: 0.4, roughness: 0.3, toneMapped: false })
+      : null;
     if (ctx.visuals) {
-      const bone = (a: [number, number, number], b: [number, number, number], r = 0.04) => f.pipe(a, b, r, m.steel);
+      const bone = (a: [number, number, number], b: [number, number, number], r = 0.04) => f.pipe(a, b, r, m.steel, this.cradleGroup);
       bone([0, hipY, -0.12], [0, neckY, -0.12], 0.06); // 척추 (등 쪽)
       bone([-shoulderX, shoulderY, -0.12], [shoulderX, shoulderY, -0.12], 0.045); // 어깨
       bone([-0.2, hipY, -0.12], [0.2, hipY, -0.12], 0.045); // 골반
+      if (this.interiorSpineLed) {
+        f.box([0.08, 0.46, 0.05], [0, 1.4, -0.02], this.interiorSpineLed, this.cradleGroup, 'ExosuitInteriorCore');
+      }
       for (const side of [-1, 1]) {
         bone([side * 0.2, hipY, -0.12], [side * 0.22, footY + 0.05, -0.16], 0.03); // 다리 거치 레일
-        f.box([0.16, 0.04, 0.3], [side * legs.scale[0] * 0.26, footY - 0.02, 0.02], m.darkSteel); // 발 고정판
+        f.box([0.16, 0.04, 0.3], [side * legs.scale[0] * 0.26, footY - 0.02, 0.02], m.darkSteel, this.cradleGroup); // 발 고정판
         bone([side * shoulderX, shoulderY, -0.12], [side * (shoulderX + 0.1), shoulderY - 0.45, -0.1], 0.03); // 팔 거치
+        // 바닥 유압 잠금 핀 4개 (기동 레버 체결 시 하강 후퇴)
+        for (const zPin of [-0.14, 0.16]) {
+          f.box([0.08, 0.22, 0.08], [side * 0.34, 0.11, zPin], m.stripe, this.lockPinsGroup, 'DockLockPin');
+        }
       }
       const ring = new THREE.Mesh(new THREE.TorusGeometry(helmet.scale[0] * 0.55, 0.025, 6, 18), m.steel);
       ring.rotation.x = Math.PI / 2;
       ring.position.set(0, neckY, 0);
-      f.group.add(ring);
+      this.cradleGroup.add(ring);
+
+      // Step 8 등판 장갑 좌·우 힌지 (Dorsal Carapace ±65° 개방용)
+      this.dorsalLeftPivot.position.set(-0.27, 1.44, -0.16);
+      this.dorsalLeftPivot.name = 'DorsalCarapaceLeft';
+      this.dorsalRightPivot.position.set(0.27, 1.44, -0.16);
+      this.dorsalRightPivot.name = 'DorsalCarapaceRight';
+      this.cradleGroup.add(this.dorsalLeftPivot, this.dorsalRightPivot);
+      f.box([0.25, 0.56, 0.1], [0.125, 0, -0.05], m.steel, this.dorsalLeftPivot);
+      f.box([0.25, 0.56, 0.1], [-0.125, 0, -0.05], m.steel, this.dorsalRightPivot);
+      f.box([0.04, 0.44, 0.04], [0.22, 0, -0.1], m.cyanLed, this.dorsalLeftPivot);
+      f.box([0.04, 0.44, 0.04], [-0.22, 0, -0.1], m.cyanLed, this.dorsalRightPivot);
+
       // 천장 체인 (어깨 → 천장)
       for (const side of [-1, 1]) {
         const topY = H - top - 0.1;
@@ -165,7 +204,7 @@ export class ExosuitAssemblyDock {
           link.scale.set(1, 2.2, 1);
           link.position.set(side * shoulderX, y0 + 0.13, -0.12);
           link.rotation.y = i % 2 === 0 ? 0 : Math.PI / 2;
-          f.group.add(link);
+          this.chainGroup.add(link);
         }
       }
     }
@@ -246,8 +285,10 @@ export class ExosuitAssemblyDock {
     this.solveWrench(this.wrenchRest);
     this.sparksOrange = ctx.visuals ? new ParticleEmitter(220, { color: '#FFE2A8', endColor: WELD_ORANGE, sizeMeters: 0.03, additive: true, gravity: -7, drag: 1.6, opacity: 1 }) : null;
     this.sparksCyan = ctx.visuals ? new ParticleEmitter(160, { color: '#E8FDFF', endColor: PALETTE.cyan, sizeMeters: 0.024, additive: true, gravity: -6, drag: 2, opacity: 1 }) : null;
+    this.steamEmitter = ctx.visuals ? new ParticleEmitter(240, { color: '#F0F8FF', endColor: '#9AE7F2', sizeMeters: 0.14, additive: false, gravity: 0.9, drag: 2.2, opacity: 0.78 }) : null;
     if (this.sparksOrange) f.group.add(this.sparksOrange.points);
     if (this.sparksCyan) f.group.add(this.sparksCyan.points);
+    if (this.steamEmitter) this.cradleGroup.add(this.steamEmitter.points);
 
     // ── 상단 5구 물리 상태 LED 패널 + 표시판 + 비콘 ──
     const ledY = Math.max(...this.cfg.partSlots.map((s) => s.localPos[1] + s.scale[1] / 2)) + 0.95;
@@ -499,6 +540,81 @@ export class ExosuitAssemblyDock {
     return (this.sparksOrange?.aliveCount ?? 0) + (this.sparksCyan?.aliveCount ?? 0);
   }
 
+  get steamCount(): number {
+    return this.steamEmitter?.aliveCount ?? 0;
+  }
+
+  get dorsalOpenDeg(): number {
+    return this.dorsalOpen01 * 65;
+  }
+
+  get finaleLeverLatched(): boolean {
+    return this.leverLatched;
+  }
+
+  get cradleYawOffset(): number {
+    return this.cradleYaw;
+  }
+
+  get harnessReleased(): number {
+    return this.harnessRelease01;
+  }
+
+  // ───────────── Step 8 피날레 제어 ─────────────
+
+  /** 장착된 5종 파츠 실물을 도크 크래들 그룹에 귀속시켜 회전·등판 개방에 함께 움직이게 한다. */
+  attachMountedPartsToCradle(): void {
+    if (this.mountedAttachedToCradle) return;
+    this.mountedAttachedToCradle = true;
+    this.frame.group.updateWorldMatrix(true, true);
+    for (const [partId, slot] of this.slots) {
+      const item = slot.mounted;
+      if (!item) continue;
+      const targetParent = partId === 'OxygenBackpack' ? this.dorsalRightPivot : this.cradleGroup;
+      targetParent.updateWorldMatrix(true, false);
+      targetParent.attach(item.visual);
+    }
+  }
+
+  setFinaleLeverLatched(latched: boolean, angleDeg = 70): void {
+    this.leverLatched = latched;
+    this.leverLatchedDeg = latched ? angleDeg : 0;
+    this.lockPinsGroup.position.y = latched ? -0.18 : 0;
+  }
+
+  setCradleYawOffset(yawRad: number): void {
+    this.cradleYaw = yawRad;
+    this.cradleGroup.rotation.y = yawRad;
+  }
+
+  setDorsalOpenAmount(amount01: number): void {
+    this.dorsalOpen01 = Math.max(0, Math.min(1, amount01));
+    const angle = THREE.MathUtils.degToRad(65) * this.dorsalOpen01;
+    this.dorsalLeftPivot.rotation.y = -angle;
+    this.dorsalRightPivot.rotation.y = angle;
+    if (this.interiorSpineLed) {
+      this.interiorSpineLed.emissiveIntensity = 0.4 + 2.4 * this.dorsalOpen01;
+    }
+  }
+
+  emitCoolingSteam(count = 16): void {
+    this.steamEmitter?.emit(
+      count,
+      new THREE.Vector3(0, 1.42, -0.22),
+      (out) => out.set((Math.random() - 0.5) * 1.4, (Math.random() - 0.2) * 0.9, -0.6 - Math.random() * 1.4),
+      [0.45, 0.95],
+      0.14,
+    );
+  }
+
+  setDockHarnessReleased(amount01: number): void {
+    this.harnessRelease01 = Math.max(0, Math.min(1, amount01));
+    this.chainGroup.position.y = this.harnessRelease01 * 1.6;
+    if (this.harnessRelease01 >= 0.99) {
+      this.cradleGroup.visible = false;
+    }
+  }
+
   // ───────────── 장착 ─────────────
 
   private canMount(slot: DockSlot, item: ICarryableItem): { ok: boolean; reason: string } {
@@ -628,9 +744,10 @@ export class ExosuitAssemblyDock {
 
   update(dt: number, timeSec: number): void {
 
-    // 정비 암 장식: 천천히 숨 쉬듯
+    // 정비 암 장식: 천천히 숨 쉬듯 (피날레 해제 중에는 바깥으로 벌린다)
     this.arms.forEach((arm, i) => {
-      arm.rotation.y = Math.sin(timeSec * 0.4 + i * 1.7) * 0.12;
+      const flare = this.harnessRelease01 * ((i % 2 === 0 ? -1 : 1) * 0.55);
+      arm.rotation.y = Math.sin(timeSec * 0.4 + i * 1.7) * 0.12 + flare;
     });
     // 홀로그램: 손에 든 PowerTested 파츠의 슬롯만 맥동
     const [o0, o1] = this.cfg.hologramOpacityRange;
@@ -662,13 +779,20 @@ export class ExosuitAssemblyDock {
       if (this.completeFired) this.coverT = Math.min(1, this.coverT + dt / this.cfg.ignitionCoverOpenDurationSec);
     }
     this.coverPivot.rotation.x = -smooth01(this.coverT) * THREE.MathUtils.degToRad(105);
-    this.beaconPivot.rotation.y = timeSec * (this.completeFired ? 2.2 : 4.5);
-    this.beaconMaterial.emissiveIntensity = 1.6 + 0.6 * Math.sin(timeSec * 6);
-    this.leverPull = Math.max(0, this.leverPull - dt * 2.5);
-    this.leverPivot.rotation.x = 0.5 - this.leverPull * 0.9;
-    for (const mat of this.ledMaterials.values()) mat.emissiveIntensity = 1.4 + 0.5 * Math.sin(timeSec * 2.4);
+    this.beaconPivot.rotation.y = timeSec * (this.leverLatched ? 8.5 : this.completeFired ? 2.2 : 4.5);
+    this.beaconMaterial.emissiveIntensity = (this.leverLatched ? 2.4 : 1.6) + 0.6 * Math.sin(timeSec * (this.leverLatched ? 12 : 6));
+    if (this.leverLatched) {
+      this.leverPivot.rotation.x = 0.5 - THREE.MathUtils.degToRad(this.leverLatchedDeg);
+    } else {
+      this.leverPull = Math.max(0, this.leverPull - dt * 2.5);
+      this.leverPivot.rotation.x = 0.5 - this.leverPull * 0.9;
+    }
+    for (const mat of this.ledMaterials.values()) {
+      mat.emissiveIntensity = (this.leverLatched ? 2.6 : 1.4) + 0.5 * Math.sin(timeSec * 2.4);
+    }
     this.sparksOrange?.update(dt);
     this.sparksCyan?.update(dt);
+    this.steamEmitter?.update(dt);
   }
 
   // ───────────── 도우미 ─────────────
@@ -678,6 +802,9 @@ export class ExosuitAssemblyDock {
       const mounted = this.d.parts.stateOf(partId) === PartLifecycleState.MountedOnDock;
       mat.color.set(mounted ? PALETTE.cyan : PALETTE.locked);
       mat.emissive.set(mounted ? PALETTE.cyan : PALETTE.locked);
+    }
+    if (this.mountedCount() >= this.cfg.totalRequiredParts && this.completeT < 0) {
+      this.completeT = 0;
     }
   }
 
