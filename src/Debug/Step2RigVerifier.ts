@@ -386,11 +386,11 @@ function testWarningState(): TestResult {
     t.equal('80% 이벤트 → 경고 해제', fx.warningTarget, 0);
 
     bus.publish('ZoneHeatChanged', { zoneId: 'Zone1A', heatMultiplier: 1.0 });
-    t.equal('Zone 1-A (×1.0) → 열기 왜곡 0', fx.heatTarget, 0);
+    t.equal('Zone 1-A (×1.0, 연출값 없음) → 배율 환산 0', fx.ambientTarget, 0);
     bus.publish('ZoneHeatChanged', { zoneId: 'Zone1B', heatMultiplier: 1.6 });
-    t.near('Zone 1-B (×1.6) → 0.4', fx.heatTarget, 0.4, 1e-9);
-    bus.publish('ZoneHeatChanged', { zoneId: 'Zone1C', heatMultiplier: 2.5 });
-    t.equal('Zone 1-C (×2.5) → 1', fx.heatTarget, 1);
+    t.near('Zone 1-B (×1.6, 연출값 없음) → 0.4', fx.ambientTarget, 0.4, 1e-9);
+    bus.publish('ZoneHeatChanged', { zoneId: 'ZONE_1C', heatMultiplier: 2.5, ambientHeatVfxIntensity: 0.65 });
+    t.equal('Step 4: 구역 연출값이 있으면 그 값 (1-C 0.65)', fx.ambientTarget, 0.65);
     t.equal('최대 열기 배율은 설정 파일에서 (2.5)', maxHeat, 2.5);
     t.equal('수식: heatIntensity(2.0, 2.5) = 2/3', heatIntensityFromMultiplier(2.0, 2.5), 2 / 3);
     fx.dispose();

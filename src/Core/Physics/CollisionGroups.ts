@@ -8,6 +8,8 @@ export const CollisionLayer = {
   Drone: 1 << 1,
   BreakableNode: 1 << 2,
   Shard: 1 << 3,
+  /** Step 4: 귀환 해치 같은 센서(통과형 트리거). 드론하고만 교차를 감지한다. */
+  Trigger: 1 << 4,
 } as const;
 
 export type CollisionLayer = (typeof CollisionLayer)[keyof typeof CollisionLayer];
@@ -34,7 +36,9 @@ const L = CollisionLayer;
 /** 지면·벙커·단차 등 정적 지형. */
 export const GROUPS_WORLD = interactionGroups(L.World, L.Drone | L.BreakableNode | L.Shard);
 /** 드론 캡슐: 지형·파괴 노드와만 부딪힌다 (파편 통과). */
-export const GROUPS_DRONE = interactionGroups(L.Drone, L.World | L.BreakableNode);
+export const GROUPS_DRONE = interactionGroups(L.Drone, L.World | L.BreakableNode | L.Trigger);
+/** 센서 트리거 (귀환 해치): 드론과만 교차. 지면·조준 질의(QUERY_*)에는 잡히지 않는다. */
+export const GROUPS_TRIGGER = interactionGroups(L.Trigger, L.Drone);
 /** 파괴 노드 (용암 기포·잔해). */
 export const GROUPS_BREAKABLE_NODE = interactionGroups(L.BreakableNode, L.World | L.Drone | L.Shard);
 /** 파쇄 파편: 지형·노드·다른 파편과만 부딪힌다. */

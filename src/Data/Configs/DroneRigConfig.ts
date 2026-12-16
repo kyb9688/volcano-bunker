@@ -57,7 +57,10 @@ export interface DroneRigConfig {
     readonly scanlineDensity: number;
     readonly heatDistortionAmplitude: number;
     readonly effectResponseLambda: number;
-    readonly warningPulseHz: number;
+    /** Step 4: uWarningPulse = 0.5 + 0.5·sin(time × 이 값). */
+    readonly warningPulseRadPerSec: number;
+    /** Step 4: 경고 상태의 uHeatIntensity 하한 (max(구역 열기, 이 값)). */
+    readonly warningHeatIntensity: number;
     readonly strikeRangeMinMeters: number;
     readonly strikeRangeMaxMeters: number;
     readonly compassSpanDeg: number;
@@ -121,7 +124,8 @@ export function parseDroneRigConfig(raw: unknown): DroneRigConfig {
       scanlineDensity: v.positive(f.scanlineDensity, 'fpv.scanlineDensity'),
       heatDistortionAmplitude: v.number(f.heatDistortionAmplitude, 'fpv.heatDistortionAmplitude', 0, 0.05),
       effectResponseLambda: v.positive(f.effectResponseLambda, 'fpv.effectResponseLambda'),
-      warningPulseHz: v.positive(f.warningPulseHz, 'fpv.warningPulseHz'),
+      warningPulseRadPerSec: v.positive(f.warningPulseRadPerSec, 'fpv.warningPulseRadPerSec'),
+      warningHeatIntensity: v.number(f.warningHeatIntensity, 'fpv.warningHeatIntensity', 0, 1),
       strikeRangeMinMeters: v.positive(f.strikeRangeMinMeters, 'fpv.strikeRangeMinMeters'),
       strikeRangeMaxMeters: v.positive(f.strikeRangeMaxMeters, 'fpv.strikeRangeMaxMeters'),
       compassSpanDeg: v.number(f.compassSpanDeg, 'fpv.compassSpanDeg', 30, 360),

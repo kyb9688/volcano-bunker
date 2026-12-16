@@ -40,6 +40,8 @@ export interface ImpactPunchReceiver {
 export interface ChiselAudioSink {
   playChiselStrike(crackStage: 1 | 2): void;
   playNodeShatter(): void;
+  /** Step 4: 티어 부족으로 튕겨 나갈 때의 금속성 '깡' 소리. */
+  playBlockedClank?(): void;
 }
 
 export interface PneumaticChiselDeps {
@@ -72,6 +74,8 @@ export class PneumaticChiselTool implements IHarvestTool {
   readonly onStrikeExecuted = new Signal<StrikeContext>('ChiselStrikeExecuted');
   readonly onNodeDamaged = new Signal<HitResult>('ChiselNodeDamaged');
   readonly onNodeShattered = new Signal<ShatterResult>('ChiselNodeShattered');
+  /** Step 4: 티어 부족으로 튕겨 나간 타격. */
+  readonly onStrikeBlocked = new Signal<{ nodeId: string; requiredTier: number; toolTier: number }>('ChiselStrikeBlocked');
 
   private readonly d: PneumaticChiselDeps;
   private readonly cfg: ChiselHarvestConfig;
@@ -90,6 +94,7 @@ export class PneumaticChiselTool implements IHarvestTool {
   private strikes = 0;
   private lastArmUsed: ChiselArm = 'right';
   private readonly centroid = new THREE.Vector3();
+  private enabled = true;
 
   constructor(deps: PneumaticChiselDeps) {
     this.d = deps;
@@ -110,6 +115,7 @@ export class PneumaticChiselTool implements IHarvestTool {
 
   /** 주 타격 입력(누름). 쿨다운 중이면 한 번 저장했다가 준비되는 즉시 친다. */
   triggerPrimaryStrike(): void {
+    if (!this.enabled) return;
     if (this.cooldown <= 0) this.executeStrike();
     else this.buffered = true;
   }
@@ -143,6 +149,7 @@ export class PneumaticChiselTool implements IHarvestTool {
   update(dt: number, timeSec: number): void {
     this.timeSec = timeSec;
     this.cooldown = Math.max(0, this.cooldown - dt);
+    if (!this.enabled) return;
     this.refreshTarget();
     if ((this.held || this.buffered) && this.cooldown <= 0) {
       this.buffered = false;
@@ -169,6 +176,28 @@ export class PneumaticChiselTool implements IHarvestTool {
   }
 
   // ───────────── 내부 ─────────────
+
+  /**
+   * Step 4: 출격(DRONE_SORTIE_FPV) 상태에서만 도구가 동작한다. 끄면 홀드·버퍼를 비우고 조준을 해제한다.
+   * 강제 회수 중에는 타격이 완전히 막힌다.
+   */
+  setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (!enabled) {
+      this.held = false;
+      this.buffered = false;
+      if (this.target) {
+        this.target.node.setTargeted(false);
+        this.target = null;
+        this.d.bus.publish('StrikeTargetChanged', { nodeId: null, distanceMeters: 0, mode: null });
+      }
+    }
+  }
+
+  get isEnabled(): boolean {
+    return this.enabled;
+  }
 
   private refreshTarget(): void {
     const next = this.d.targeter.findTarget(this.d.aim());
@@ -229,6 +258,17 @@ export class PneumaticChiselTool implements IHarvestTool {
 
   private feedback(node: BreakableVolcanicNode, result: HitResult, point: THREE.Vector3, normal: THREE.Vector3, arm: ChiselArm): void {
     const feel = this.cfg.impactFeel;
+    if (result.blockedByTier) {
+      // 티어 부족: 금속성으로 튕겨 나간다 (반동 + 스파크만, 균열·피해 없음) → "상위 치즐 출력 필요"
+      this.d.arms?.triggerStrikeRecoil(arm, false);
+      this.d.punch?.applyImpactPunch(feel.cameraPunchPosMeters * 1.6, THREE.MathUtils.degToRad(feel.cameraPunchPitchDeg * 1.6));
+      this.d.vfx?.strikeBurst(point, normal, 0, feel.sparkCountPerStrike, 1);
+      this.d.audio?.playBlockedClank?.();
+      const blocked = { nodeId: node.nodeId, requiredTier: node.requiredToolTier, toolTier: this.tier };
+      this.onStrikeBlocked.emit(blocked);
+      this.d.bus.publish('StrikeBlocked', blocked);
+      return;
+    }
     if (result.shattered) {
       this.d.arms?.triggerStrikeRecoil(arm, true);
       this.d.punch?.applyImpactPunch(feel.cameraPunchPosMeters * feel.shatterPunchMultiplier, THREE.MathUtils.degToRad(feel.cameraPunchPitchDeg * feel.shatterPunchMultiplier));

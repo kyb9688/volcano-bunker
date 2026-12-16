@@ -47,6 +47,10 @@ export interface GaugeStateEvent {
 export interface ZoneHeatChangedEvent {
   readonly zoneId: string;
   readonly heatMultiplier: number;
+  /** Step 4 추가(선택): 구역 고유 열기 연출 강도 0~1 (uHeatIntensity 하한). 없으면 배율에서 환산. */
+  readonly ambientHeatVfxIntensity?: number;
+  /** Step 4 추가(선택): HUD 표시용 구역 이름. */
+  readonly displayName?: string;
 }
 
 export interface UpgradeLevelChangedEvent {
@@ -76,6 +80,49 @@ export interface StrikeTargetChangedEvent {
   readonly mode: 'ray' | 'assist' | null;
 }
 
+/** Step 4 추가: 게이지 비율이 경고 기준(20%) 이하로 막 들어왔을 때 (IGaugeSystem.onWarningThresholdEntered 중계). */
+export interface GaugeWarningEnteredEvent {
+  readonly ratio: number;
+}
+
+/** Step 4 추가: 게이지가 0이 된 순간 (IGaugeSystem.onGaugeDepleted 중계). 긴급 강제 회수 트리거. */
+export interface GaugeDepletedEvent {
+  readonly heatLoad: number;
+}
+
+/** Step 4 추가: 치즐 티어가 모자라 노드가 타격을 튕겨 냈을 때 ("상위 치즐 출력 필요" 다이제틱 표시). */
+export interface StrikeBlockedEvent {
+  readonly nodeId: string;
+  readonly requiredTier: number;
+  readonly toolTier: number;
+}
+
+/** Step 4 추가: 냉각제 카트리지 사용 결과. */
+export interface CoolantUsedEvent {
+  readonly restoredGauge: number;
+  readonly clearedHeat: number;
+  readonly cartridgesLeft: number;
+}
+
+/** Step 4 추가: 파츠 스캐너 파동 발동. */
+export interface ScannerPulseEvent {
+  readonly originX: number;
+  readonly originZ: number;
+  readonly radiusMeters: number;
+  readonly signalCount: number;
+}
+
+/** Step 4 추가: 귀환 시퀀스 단계 (정상 제염 / 긴급 강제 회수). */
+export interface SortieReturnEvent {
+  readonly kind: 'normal' | 'emergency';
+  readonly phase: 'started' | 'resolved' | 'completed';
+  /** resolved 이후: 회수·손실 수량과 재스폰된 파츠. */
+  readonly delivered?: Readonly<Partial<Record<RawMaterialType, number>>>;
+  readonly lost?: Readonly<Partial<Record<RawMaterialType, number>>>;
+  readonly partsDelivered?: readonly ExosuitPartId[];
+  readonly partsRespawned?: readonly ExosuitPartId[];
+}
+
 /** 이벤트 이름 → 페이로드 타입. 새 이벤트는 여기에 한 줄 추가하면 강타입으로 쓸 수 있다. */
 export interface GameEventMap {
   GameStateChanged: GameStateChangedEvent;
@@ -89,6 +136,12 @@ export interface GameEventMap {
   ZoneHeatChanged: ZoneHeatChangedEvent;
   CargoFull: CargoFullEvent;
   StrikeTargetChanged: StrikeTargetChangedEvent;
+  GaugeWarningEntered: GaugeWarningEnteredEvent;
+  GaugeDepleted: GaugeDepletedEvent;
+  StrikeBlocked: StrikeBlockedEvent;
+  CoolantUsed: CoolantUsedEvent;
+  ScannerPulse: ScannerPulseEvent;
+  SortieReturn: SortieReturnEvent;
 }
 
 export type GameEventKey = keyof GameEventMap;

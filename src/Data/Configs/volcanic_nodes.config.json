@@ -36,6 +36,30 @@
       "drops": [
         { "materialType": "RawObsidian", "minCount": 2, "maxCount": 3, "unitWeight": 2 }
       ]
+    },
+    {
+      "nodeTypeId": "magma_crystal_cluster",
+      "displayName": "마그마 결정 군락",
+      "heightMeters": 0.62,
+      "radiusMeters": 0.5,
+      "maxDurability": 120,
+      "requiredToolTier": 1,
+      "revealsCivilizationFloor": false,
+      "drops": [
+        { "materialType": "MagmaCrystal", "minCount": 2, "maxCount": 3, "unitWeight": 2 }
+      ]
+    },
+    {
+      "nodeTypeId": "sulfur_vent_node",
+      "displayName": "유황 분기공",
+      "heightMeters": 0.4,
+      "radiusMeters": 0.6,
+      "maxDurability": 70,
+      "requiredToolTier": 1,
+      "revealsCivilizationFloor": false,
+      "drops": [
+        { "materialType": "SulfurDust", "minCount": 3, "maxCount": 5, "unitWeight": 1 }
+      ]
     }
   ]
 }

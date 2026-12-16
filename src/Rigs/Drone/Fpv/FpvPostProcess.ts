@@ -11,6 +11,7 @@ import type { FpvEffectState } from './FpvEffectState.ts';
  * FPV 카메라 피드 셰이더. OutputPass 다음(sRGB 최종 색)에 걸어 경고 주황이 팔레트 값 그대로 나오게 한다.
  * - 렌즈 비네팅 + 은은한 수평 스캔라인 + 미세 그레인
  * - uHeat(열기 구역) / uWarning(게이지 20% 이하): 테두리 주황 맥동 글로우 + 아지랑이 UV 사인파 변위
+ * - Step 4: uStatic(긴급 회수 신호 두절 찢김·노이즈) · uBlackout(암전) · uWash(제염 세척) · uFrost(냉각제 청록 성에)
  */
 const FpvFeedShader = {
   name: 'FpvFeedShader',
@@ -26,6 +27,11 @@ const FpvFeedShader = {
     uScanlineDensity: { value: 0.33 },
     uDistortion: { value: 0.006 },
     uHeatColor: { value: new THREE.Color() },
+    uStatic: { value: 0 },
+    uBlackout: { value: 0 },
+    uWash: { value: 0 },
+    uFrost: { value: 0 },
+    uFrostColor: { value: new THREE.Color() },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -46,6 +52,11 @@ const FpvFeedShader = {
     uniform float uScanlineDensity;
     uniform float uDistortion;
     uniform vec3 uHeatColor;
+    uniform float uStatic;
+    uniform float uBlackout;
+    uniform float uWash;
+    uniform float uFrost;
+    uniform vec3 uFrostColor;
     varying vec2 vUv;
 
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -62,6 +73,10 @@ const FpvFeedShader = {
       float waveA = sin(vUv.y * 58.0 - uTime * 6.3) * sin(vUv.x * 21.0 + uTime * 1.9);
       float waveB = sin(vUv.y * 29.0 + vUv.x * 11.0 - uTime * 4.2);
       vec2 offset = vec2(waveA, waveB) * uDistortion * hot * (0.3 + 0.7 * edge);
+      // 신호 두절: 가로 띠 단위로 화면이 찢기며 밀린다
+      float band = floor(vUv.y * 64.0);
+      float tear = hash(vec2(band, floor(uTime * 24.0))) - 0.5;
+      offset.x += tear * 0.09 * uStatic * step(0.55, hash(vec2(band * 1.7, floor(uTime * 12.0))));
       vec3 color = texture2D(tDiffuse, vUv + offset).rgb;
 
       // 열기 상태에서 테두리 색수차 (값싼 렌즈 열변형 느낌)
@@ -70,11 +85,16 @@ const FpvFeedShader = {
 
       // 스캔라인 (밝기만 살짝 깎는다)
       float scan = 0.5 + 0.5 * sin(vUv.y * uResolution.y * uScanlineDensity * 3.14159265);
-      color *= 1.0 - uScanlineOpacity * scan;
+      float washKeep = 1.0 - uWash;
+      color *= 1.0 - (uScanlineOpacity * washKeep + 0.5 * uStatic) * scan;
 
-      // 미세 그레인 (경고 시 조금 늘어남)
+      // 미세 그레인 (경고 시 조금 늘어남, 제염 세척 때 걷힘)
       float grain = hash(vUv * uResolution + fract(uTime * 37.0)) - 0.5;
-      color += grain * (0.018 + 0.03 * uWarningAmount);
+      color += grain * (0.018 + 0.03 * uWarningAmount) * washKeep;
+
+      // 신호 두절 백색 노이즈
+      float snow = hash(vUv * uResolution * 0.5 + fract(uTime * 53.0));
+      color = mix(color, vec3(snow), clamp(uStatic * 0.6, 0.0, 0.85));
 
       // 렌즈 비네팅
       float vignette = smoothstep(1.15, 0.45, radial);
@@ -83,6 +103,19 @@ const FpvFeedShader = {
       // 테두리 주황 맥동 글로우 (구역 열기는 고정, 게이지 경고는 맥동)
       float glow = edge * edge * (uHeatIntensity * 0.32 + uWarningAmount * (0.30 + 0.38 * uWarningPulse));
       color = mix(color, uHeatColor, clamp(glow, 0.0, 0.8));
+
+      // 냉각제 성에: 테두리부터 얼어붙는 청록 결정 무늬
+      if (uFrost > 0.0) {
+        vec2 cell = vUv * vec2(aspect, 1.0) * 26.0;
+        float crystal = abs(sin(cell.x * 1.7 + sin(cell.y * 2.3)) * cos(cell.y * 1.3 - cell.x * 0.7));
+        float frostMask = smoothstep(0.2, 0.95, radial + crystal * 0.25) * uFrost;
+        color = mix(color, uFrostColor, clamp(frostMask * 0.75, 0.0, 0.8));
+        color += uFrostColor * 0.08 * uFrost;
+      }
+
+      // 제염 직후 맑아진 화면 (살짝 밝고 깨끗하게)
+      color = mix(color, color * 1.06 + 0.015, uWash);
+      color *= 1.0 - uBlackout;
 
       gl_FragColor = vec4(color, 1.0);
     }
@@ -127,6 +160,7 @@ export class FpvPostProcess {
     u.uScanlineDensity.value = fpv.scanlineDensity;
     u.uDistortion.value = fpv.heatDistortionAmplitude;
     (u.uHeatColor.value as THREE.Color).setStyle(VolcanicPaletteTokens.HeatDangerOrange.hex.min, THREE.NoColorSpace);
+    (u.uFrostColor.value as THREE.Color).setStyle(VolcanicPaletteTokens.RestorationCyan.hex.min, THREE.NoColorSpace);
     this.composer.addPass(this.feedPass);
   }
 
@@ -142,6 +176,11 @@ export class FpvPostProcess {
     u.uHeatIntensity.value = this.effects.heat;
     u.uWarningAmount.value = this.effects.warning;
     u.uWarningPulse.value = this.effects.pulse;
+    const o = this.effects.overrides;
+    u.uStatic.value = o.staticAmount;
+    u.uBlackout.value = o.blackout;
+    u.uWash.value = o.wash;
+    u.uFrost.value = o.frost;
     this.composer.render(dt);
   }
 

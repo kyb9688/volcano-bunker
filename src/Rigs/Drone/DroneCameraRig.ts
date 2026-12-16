@@ -53,6 +53,8 @@ export class DroneCameraRig {
   private punchPitch = 0;
   /** 펀치 복귀 속도(1/s). 채굴 설정(cameraPunchRecoveryLambda)으로 바꿀 수 있다. */
   punchRecoveryLambda: number;
+  /** Step 4: 귀환 시퀀스가 덧붙이는 눈높이 오프셋 (m, 음수 = 해치 속으로 하강). 시퀀스 컨트롤러만 쓴다. */
+  sequenceOffsetY = 0;
   private telemetry: CameraTelemetry = { rawColliderBottomY: 0, targetEyeY: 0, smoothedEyeY: 0, hoverOffsetY: 0, cameraY: 0 };
 
   constructor(config: DroneRigConfig, bus: GameEventBus) {
@@ -146,7 +148,7 @@ export class DroneCameraRig {
     const cp = Math.cos(this.pitchRad);
     this.eyeNode.position.set(
       frame.x + Math.sin(this.yawRad) * cp * this.punchBack,
-      this.smoothedEyeY + hoverOffsetY - Math.sin(this.pitchRad) * this.punchBack,
+      this.smoothedEyeY + hoverOffsetY + this.sequenceOffsetY - Math.sin(this.pitchRad) * this.punchBack,
       frame.z + Math.cos(this.yawRad) * cp * this.punchBack,
     );
     this.applyRotation();

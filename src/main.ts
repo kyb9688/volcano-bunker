@@ -1,7 +1,8 @@
 /**
- * Step 3 실행 진입점: 소형 원격 드론(0.8m) FPV 시험장 + 양팔 공압 마이크로 치즐 채굴.
- * 코어(Core·Data) 위에 드론 리그·뷰모델·FPV 후처리·다이제틱 HUD·채굴 시스템을 조립하고,
+ * Step 4 실행 진입점: 소형 원격 드론(0.8m) FPV로 외부 화산 3개 서브존(0 → −160m)을 수평 개척한다.
+ * 코어(Core·Data) 위에 드론 리그·뷰모델·FPV 후처리·다이제틱 HUD·채굴 시스템·외부 탐사(지형·파츠·게이지·스캐너·귀환)를 조립하고,
  * 고정 1/60초 물리 틱 + 렌더 보간 루프로 돌린다. 파쇄 순간 히트스톱이 시뮬레이션 시간을 0.018초 멈춘다.
+ * `?scene=testrange`로 열면 Step 2·3 화이트박스 시험장을 그대로 쓴다.
  */
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -16,8 +17,12 @@ import { StatePolicyBinder } from './Core/StateMachine/StatePolicyBinder.ts';
 import { loadChiselHarvestConfig } from './Data/Configs/ChiselHarvestConfig.ts';
 import { findUpgrade, loadStage1BalanceConfig, maxZoneHeatMultiplier } from './Data/Configs/ConfigLoader.ts';
 import { loadDroneRigConfig } from './Data/Configs/DroneRigConfig.ts';
+import { loadExosuitPartsConfig } from './Data/Configs/ExosuitPartsConfig.ts';
+import { loadExteriorZonesConfig } from './Data/Configs/ExteriorZonesConfig.ts';
 import { loadVolcanicNodesConfig } from './Data/Configs/VolcanicNodeConfig.ts';
+import { BunkerInventory } from './Data/Models/BunkerInventory.ts';
 import { CargoHold } from './Data/Models/CargoHold.ts';
+import { PartProgressModel } from './Data/Models/PartProgressModel.ts';
 import { UpgradeLevels } from './Data/Models/UpgradeLevels.ts';
 import { showVerifierOverlay } from './Debug/DebugOverlay.ts';
 import { runStep1Verification } from './Debug/Step1ArchitectureVerifier.ts';
@@ -25,16 +30,22 @@ import { Step2DebugHarness } from './Debug/Step2DebugHarness.ts';
 import { runStep2Verification } from './Debug/Step2RigVerifier.ts';
 import { Step3HarvestHarness } from './Debug/Step3HarvestHarness.ts';
 import { runStep3Verification } from './Debug/Step3HarvestVerifier.ts';
+import { Step4ExteriorHarness } from './Debug/Step4ExteriorHarness.ts';
+import { runStep4Verification } from './Debug/Step4ExteriorVerifier.ts';
 import { STEP3_NODE_PLACEMENTS } from './Debug/Step3NodeField.ts';
 import { BUNKER_HATCH_POSITION, DRONE_SPAWN, buildTestRangePhysics } from './Debug/Step2TestRange.ts';
 import { buildTestRangeVisuals } from './Debug/Step2TestRangeVisuals.ts';
 import { Stage1HarvestKit, readAimPose } from './Harvest/Stage1HarvestKit.ts';
 import { DroneRig } from './Rigs/Drone/DroneRig.ts';
 import { DroneViewmodel } from './Rigs/Drone/DroneViewmodel.ts';
+import { ExteriorHudLayer } from './Rigs/Drone/Fpv/ExteriorHudLayer.ts';
 import { FpvEffectState } from './Rigs/Drone/Fpv/FpvEffectState.ts';
 import { FpvHud } from './Rigs/Drone/Fpv/FpvHud.ts';
 import { FpvPostProcess } from './Rigs/Drone/Fpv/FpvPostProcess.ts';
 import { DesktopInput } from './Rigs/Shared/DesktopInput.ts';
+import { EXTERIOR_DRONE_SPAWN, EXTERIOR_HATCH_POSITION, buildExteriorExpedition, partFieldOrigins } from './World/ExteriorExpedition.ts';
+import type { ExteriorExpedition } from './World/ExteriorExpedition.ts';
+import { buildExteriorLayout } from './World/Terrain/ExteriorLayout.ts';
 import './style.css';
 
 const FIXED_DT = 1 / 60;
@@ -58,6 +69,12 @@ async function boot(): Promise<void> {
   const upgrades = new UpgradeLevels(bus);
   const effectAt = (upgradeId: string) => evaluateFormula(findUpgrade(balance, upgradeId).effectFormula, upgrades.levelOf(upgradeId));
   const cargo = new CargoHold(bus, effectAt('CargoCapacity'));
+  const zonesConfig = loadExteriorZonesConfig();
+  const partsConfig = loadExosuitPartsConfig();
+  const inventory = new BunkerInventory(bus);
+  const parts = new PartProgressModel(bus, console, partFieldOrigins(partsConfig));
+  const exterior = new URLSearchParams(window.location.search).get('scene') !== 'testrange';
+  const layout = exterior ? buildExteriorLayout(zonesConfig, partsConfig, nodesConfig) : null;
 
   // ── 렌더러 ──
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -77,12 +94,12 @@ async function boot(): Promise<void> {
   const sun = new THREE.DirectionalLight('#FFF6EA', 1.8);
   sun.position.set(-30, 60, 20);
   scene.add(sun);
-  const range = buildTestRangeVisuals();
-  scene.add(range.root);
+  const range = exterior ? null : buildTestRangeVisuals();
+  if (range) scene.add(range.root);
 
   const world = new RAPIER.World({ x: 0, y: droneConfig.movement.gravity, z: 0 });
   world.timestep = FIXED_DT;
-  buildTestRangePhysics(RAPIER, world);
+  if (!exterior) buildTestRangePhysics(RAPIER, world);
 
   // ── 드론 리그 ──
   const drone = new DroneRig({ rapier: RAPIER, world, config: droneConfig, bus, parent: scene });
@@ -111,7 +128,8 @@ async function boot(): Promise<void> {
   const effects = new FpvEffectState(bus, droneConfig, maxZoneHeatMultiplier(balance));
   const post = new FpvPostProcess({ renderer, scene, camera, viewmodelScene, viewmodelCamera, config: droneConfig, effects });
   post.setSize(window.innerWidth, window.innerHeight, pixelRatio);
-  const hud = new FpvHud(app, bus, droneConfig, BUNKER_HATCH_POSITION);
+  const hud = new FpvHud(app, bus, droneConfig, exterior ? EXTERIOR_HATCH_POSITION : BUNKER_HATCH_POSITION);
+  const exteriorHud = new ExteriorHudLayer(hud.root, bus);
 
   // ── 1단계 채굴: 파괴 노드 + 전방 투사 조준 + 공압 치즐 + 파편·원석 ──
   let chiselAudio: Stage1ChiselAudio | null = null;
@@ -129,7 +147,7 @@ async function boot(): Promise<void> {
     balance,
     chisel: chiselConfig,
     nodes: nodesConfig,
-    placements: STEP3_NODE_PLACEMENTS,
+    placements: layout ? layout.nodes : STEP3_NODE_PLACEMENTS,
     aim: () => readAimPose(drone.getCameraAnchor().node, drone.cameraRig.pitch, aimBuffer),
     droneCenter: (out) => out.copy(drone.interpolatedPosition),
     arms: viewmodel,
@@ -143,11 +161,36 @@ async function boot(): Promise<void> {
     if (e.upgradeId === 'ChiselPower' || e.upgradeId === 'ChiselAttackSpeed') syncChisel();
   });
 
+  // ── Step 4 외부 탐사: 3개 서브존 지형·랜드마크·석화 파츠·게이지·스캐너·귀환 ──
+  let input: DesktopInput | null = null;
+  const expedition: ExteriorExpedition | null = layout
+    ? buildExteriorExpedition({
+        rapier: RAPIER,
+        world,
+        bus,
+        gsm,
+        zonesConfig,
+        partsConfig,
+        layout,
+        kit: harvest,
+        crackStages: chiselConfig.impactFeel.crackStages,
+        cargo,
+        inventory,
+        parts,
+        drone,
+        overrides: effects.overrides,
+        effectAt,
+        audio: () => chiselAudio,
+        onReturnedToBunker: () => input?.releaseLock(),
+      })
+    : null;
+  if (expedition) scene.add(expedition.root);
+
   // ── 입력 ──
   let keyboardMove = { forward: 0, right: 0 };
   let harness: Step2DebugHarness | null = null;
   let harvestHarness: Step3HarvestHarness | null = null;
-  const input = new DesktopInput(renderer.domElement, {
+  input = new DesktopInput(renderer.domElement, {
     onLook: (dx, dy) => drone.cameraRig.applyLookDelta(dx, dy),
     onMove: (forward, right) => {
       keyboardMove = { forward, right };
@@ -158,6 +201,16 @@ async function boot(): Promise<void> {
       harvest.tool.setTriggerHeld(true);
     },
     onPrimaryRelease: () => harvest.tool.setTriggerHeld(false),
+    // Step 4: 우클릭 = 파츠 스캐너
+    onSecondary: () => {
+      unlockAudio();
+      expedition?.director.scan(drone.interpolatedPosition);
+    },
+    onKey: (e) => {
+      if (!expedition) return;
+      if (e.code === 'KeyQ') expedition.director.scan(drone.interpolatedPosition);
+      if (e.code === 'KeyC') expedition.director.useCoolant();
+    },
     onPointerLockChange: (locked) => harness?.setPointerLocked(locked),
   });
   // 브라우저 자동재생 규칙: 사용자 입력(키·클릭) 뒤에만 AudioContext를 만든다
@@ -166,11 +219,27 @@ async function boot(): Promise<void> {
     bus, gsm, rigs, drone, viewmodel, hud, effects, cargo, input, balance,
     gaugeMax: effectAt('DroneBatteryMax'),
     onTierKey: (tier) => harvestHarness?.setTier(tier),
+    exterior: expedition
+      ? {
+          spawn: EXTERIOR_DRONE_SPAWN,
+          setGaugeRatio: (ratio) => expedition.gauge.debugSetGauge(expedition.gauge.maxGauge * ratio),
+          groundHeightAt: expedition.world.groundHeightAt,
+        }
+      : undefined,
   });
   harvestHarness = new Step3HarvestHarness({ bus, gsm, drone, kit: harvest, cargo, upgrades, hud, chisel: chiselConfig });
+  if (expedition) {
+    new Step4ExteriorHarness({
+      bus, gsm, drone, kit: harvest, expedition, zonesConfig, partsConfig, cargo, inventory, parts, effects, exteriorHud, camera,
+      startSortie: () => {
+        harness?.startSortie();
+        harness?.hideSplash();
+      },
+    });
+  }
   renderer.domElement.addEventListener('pointerdown', unlockAudio, { once: true });
   // 출격 전: 드론을 출발점에 세워 둔다 (상태 BUNKER_FPS → 이동 잠금은 상태 정책이 정한다)
-  rigs.activate(drone.stage, DRONE_SPAWN);
+  rigs.activate(drone.stage, expedition ? EXTERIOR_DRONE_SPAWN : DRONE_SPAWN);
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
@@ -208,6 +277,7 @@ async function boot(): Promise<void> {
     }
     drone.update(simDt, accumulator / FIXED_DT, simElapsed);
     harvest.afterPhysics(simDt, simElapsed);
+    expedition?.update(simDt, dt, elapsed, drone.interpolatedPosition);
     simElapsed += simDt;
 
     const eye = drone.getCameraAnchor().node;
@@ -224,19 +294,21 @@ async function boot(): Promise<void> {
       timeSec: simElapsed,
     });
     effects.update(dt, elapsed);
-    range.update(elapsed);
+    range?.update(elapsed);
+    exteriorHud.update(dt);
     hud.update({ camera, eyePosition: eyeWorld, groundY: drone.interpolatedGroundY, yawRad: drone.cameraRig.yaw, timeSec: elapsed });
     harness?.update();
     post.render(dt, elapsed);
   });
 }
 
-/** Step 1·2·3 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
+/** Step 1·2·3·4 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
 async function runVerifiers(): Promise<void> {
   const step1 = runStep1Verification(console);
   const step2 = await runStep2Verification(console);
   const step3 = await runStep3Verification(console);
-  for (const report of [step1, step2, step3]) if (!report.pass) showVerifierOverlay(report);
+  const step4 = await runStep4Verification(console);
+  for (const report of [step1, step2, step3, step4]) if (!report.pass) showVerifierOverlay(report);
 }
 
 void boot();

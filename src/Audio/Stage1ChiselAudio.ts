@@ -107,6 +107,86 @@ export class Stage1ChiselAudio {
     }
   }
 
+  // ───────────── Step 4: 외부 탐사·게이지·귀환 효과음 (모두 같은 140Hz 하이패스 통로) ─────────────
+
+  /** 티어 부족 '깡!': 비조화 금속 공명 2음(1250·3170Hz, 0.18s) + 고음 긁힘. */
+  playBlockedClank(when = this.ctx.currentTime): void {
+    const j = this.jitter();
+    for (const [freq, peak, decay] of [[1250, 0.42, 0.18], [3170, 0.2, 0.12], [4630, 0.08, 0.07]] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq * j, when);
+      this.envelope(osc, when, 0.001, decay, peak);
+    }
+    this.noiseBurst(when, 0.03, 'highpass', 4000, 0.7, 0.25);
+  }
+
+  /** 게이지 경고 비프: 1320Hz 부드러운 사각파 0.08s. */
+  playLowGaugeBeep(when = this.ctx.currentTime): void {
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(1320, when);
+    const soften = this.ctx.createBiquadFilter();
+    soften.type = 'lowpass';
+    soften.frequency.value = 3200;
+    osc.connect(soften);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0, when);
+    gain.gain.linearRampToValueAtTime(0.12, when + 0.004);
+    gain.gain.setValueAtTime(0.12, when + 0.07);
+    gain.gain.linearRampToValueAtTime(0, when + 0.08);
+    soften.connect(gain);
+    gain.connect(this.input);
+    osc.start(when);
+    osc.stop(when + 0.09);
+  }
+
+  /** 스캐너 '위잉-': 600 → 2400Hz 상승 사인 0.42s + 반짝이는 고음 꼬리. */
+  playScannerPulse(when = this.ctx.currentTime): void {
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(600, when);
+    osc.frequency.exponentialRampToValueAtTime(2400, when + 0.42);
+    this.envelope(osc, when, 0.02, 0.42, 0.22);
+    const shimmer = this.ctx.createOscillator();
+    shimmer.type = 'triangle';
+    shimmer.frequency.setValueAtTime(3600, when + 0.3);
+    this.envelope(shimmer, when + 0.3, 0.01, 0.5, 0.06);
+  }
+
+  /** 냉각제 '치익-': 고역 잡음 0.6s, 서서히 잦아듦. */
+  playCoolantHiss(when = this.ctx.currentTime): void {
+    this.noiseBurst(when, 0.6, 'highpass', 3000, 0.6, 0.32, 0.02);
+    const ping = this.ctx.createOscillator();
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(2100, when);
+    this.envelope(ping, when, 0.002, 0.08, 0.12);
+  }
+
+  /** 제염 에어 분사 '쉬이익': 2.5kHz 대역 잡음이 부풀었다 빠지는 duration초. */
+  playDeconSpray(duration: number, when = this.ctx.currentTime): void {
+    this.noiseBurst(when, duration, 'bandpass', 2500, 0.9, 0.34, duration * 0.25);
+    this.noiseBurst(when + 0.05, duration * 0.9, 'highpass', 5200, 0.7, 0.14, duration * 0.2);
+  }
+
+  /** 통신 두절: 끊기는 하강 톤(1800 → 380Hz) + 거친 잡음 duration초, 마지막에 '툭' 끊김. */
+  playSignalLoss(duration: number, when = this.ctx.currentTime): void {
+    const steps = Math.max(4, Math.round(duration / 0.09));
+    for (let i = 0; i < steps; i++) {
+      const t = when + (i / steps) * duration;
+      if (this.rng() < 0.3) continue; // 듬성듬성 끊긴다
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1800 * Math.pow(380 / 1800, i / steps), t);
+      this.envelope(osc, t, 0.002, 0.05, 0.08);
+    }
+    this.noiseBurst(when, duration, 'highpass', 900, 0.5, 0.28, 0.01);
+    const cut = this.ctx.createOscillator();
+    cut.type = 'sine';
+    cut.frequency.setValueAtTime(700, when + duration);
+    this.envelope(cut, when + duration, 0.001, 0.05, 0.3);
+  }
+
   private jitter(): number {
     return 1 + (this.rng() * 2 - 1) * this.cfg.pitchJitterRange;
   }
@@ -137,6 +217,8 @@ export class Stage1ChiselAudio {
     gain.gain.exponentialRampToValueAtTime(0.0001, when + attack + duration);
     filter.connect(gain);
     gain.connect(this.input);
+    // 1초 잡음 버퍼를 돌려 쓰므로 긴 소리도 끊기지 않게 반복 재생
+    src.loop = true;
     const offset = this.rng() * 0.8;
     src.start(when, offset);
     src.stop(when + attack + duration + 0.02);

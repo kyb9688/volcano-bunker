@@ -22,25 +22,56 @@ export function gaugeVisualState(current: number, max: number, warningRatio: num
 }
 
 /**
- * 열기 구역 배율 → 열기 연출 강도 (0~1).
+ * 열기 구역 배율 → 열기 연출 강도 (0~1). 구역 설정에 ambientHeatVfxIntensity가 없을 때의 대체 환산.
  *   intensity = clamp((heat − 1) / (maxHeat − 1), 0, 1)
- * 배율 1.0(외곽)은 0, 가장 뜨거운 구역(1-C, 2.5)은 1.
  */
 export function heatIntensityFromMultiplier(heatMultiplier: number, maxHeatMultiplier: number): number {
   if (maxHeatMultiplier <= 1) return heatMultiplier > 1 ? 1 : 0;
   return Math.max(0, Math.min(1, (heatMultiplier - 1) / (maxHeatMultiplier - 1)));
 }
 
+/** Step 4 명세 수식: uHeatIntensity = max(ambientHeatVfxIntensity, IsWarningState ? warningHeat : 0) */
+export function evaluateHeatUniform(ambientHeatVfxIntensity: number, isWarning: boolean, warningHeatIntensity: number): number {
+  return Math.max(ambientHeatVfxIntensity, isWarning ? warningHeatIntensity : 0);
+}
+
+/** Step 4 명세 수식: uWarningPulse = IsWarningState ? 0.5 + 0.5·sin(time × ω) : 0 */
+export function evaluateWarningPulse(isWarning: boolean, timeSec: number, radPerSec: number): number {
+  return isWarning ? 0.5 + 0.5 * Math.sin(timeSec * radPerSec) : 0;
+}
+
+/** 귀환·냉각제 시퀀스가 잠깐 덮어쓰는 피드 연출 (0~1). */
+export interface FeedSequenceOverrides {
+  /** 신호 두절 노이즈·스캔라인 왜곡 (긴급 회수). */
+  staticAmount: number;
+  /** 화면 암전. */
+  blackout: number;
+  /** 제염 세척: 재·열기 노이즈를 걷어 낸다 (1 = 완전히 맑음). */
+  wash: number;
+  /** 냉각제 청록 성에. */
+  frost: number;
+  /** 1이면 uWarningPulse를 1.0으로 고정 (긴급 회수). */
+  forcePulse: number;
+}
+
 /**
  * FPV 후처리 유니폼의 목표값과 현재값 (WebGL 없이 검증 가능한 순수 상태).
- * EventBus(GaugeState, ZoneHeatChanged)만 구독하고, 목표값으로 effectResponseLambda만큼 서서히 다가간다.
+ * EventBus(GaugeState, ZoneHeatChanged)만 구독한다.
+ *   heat  = max(구역 고유 열기(댐핑), 경고 ? 0.55 : 0)
+ *   pulse = 경고 ? 0.5 + 0.5·sin(t × 8) : 0
  */
 export class FpvEffectState {
+  /** uHeatIntensity 최종값. */
   heat = 0;
+  /** 경고 테두리 글로우 양 (댐핑). */
   warning = 0;
-  heatTarget = 0;
-  warningTarget = 0;
+  /** uWarningPulse 최종값. */
   pulse = 0;
+  ambient = 0;
+  ambientTarget = 0;
+  warningTarget = 0;
+  isWarning = false;
+  readonly overrides: FeedSequenceOverrides = { staticAmount: 0, blackout: 0, wash: 0, frost: 0, forcePulse: 0 };
 
   private readonly fpv: DroneRigConfig['fpv'];
   private readonly warningRatio: number;
@@ -53,19 +84,29 @@ export class FpvEffectState {
     this.maxHeatMultiplier = maxHeatMultiplier;
     this.unsubscribers.push(
       bus.subscribe('GaugeState', (e) => {
-        this.warningTarget = e.isDepleted || gaugeVisualState(e.current, e.max, this.warningRatio).isWarning ? 1 : 0;
+        this.isWarning = e.isDepleted || gaugeVisualState(e.current, e.max, this.warningRatio).isWarning;
+        this.warningTarget = this.isWarning ? 1 : 0;
       }),
       bus.subscribe('ZoneHeatChanged', (e) => {
-        this.heatTarget = heatIntensityFromMultiplier(e.heatMultiplier, this.maxHeatMultiplier);
+        this.ambientTarget = e.ambientHeatVfxIntensity ?? heatIntensityFromMultiplier(e.heatMultiplier, this.maxHeatMultiplier);
       }),
     );
   }
 
+  /** 구역 열기·경고를 즉시 목표값으로 맞춘다 (출격 시작·검증용). */
+  snap(): void {
+    this.ambient = this.ambientTarget;
+    this.warning = this.warningTarget;
+  }
+
   update(dt: number, timeSec: number): void {
     const lambda = this.fpv.effectResponseLambda;
-    this.heat = dampScalar(this.heat, this.heatTarget, lambda, dt);
+    this.ambient = dampScalar(this.ambient, this.ambientTarget, lambda, dt);
     this.warning = dampScalar(this.warning, this.warningTarget, lambda, dt);
-    this.pulse = 0.5 + 0.5 * Math.sin(2 * Math.PI * this.fpv.warningPulseHz * timeSec);
+    const o = this.overrides;
+    const wash = 1 - o.wash;
+    this.heat = evaluateHeatUniform(this.ambient, this.isWarning, this.fpv.warningHeatIntensity) * wash;
+    this.pulse = o.forcePulse > 0 ? 1 : evaluateWarningPulse(this.isWarning, timeSec, this.fpv.warningPulseRadPerSec);
   }
 
   dispose(): void {

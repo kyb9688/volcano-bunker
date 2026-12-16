@@ -9,6 +9,8 @@ export interface DesktopInputHandlers {
   onPrimary?(event: MouseEvent): void;
   /** 주 버튼을 뗐을 때 (홀드 연타 종료). */
   onPrimaryRelease?(event: MouseEvent): void;
+  /** Step 4: 보조 버튼(우클릭) — 파츠 스캐너. 잠금 중에만. */
+  onSecondary?(event: MouseEvent): void;
   onKey?(event: KeyboardEvent): void;
   onPointerLockChange?(locked: boolean): void;
 }
@@ -34,7 +36,10 @@ export class DesktopInput {
     this.listen(canvas, 'mousedown', (e) => {
       const m = e as MouseEvent;
       if (m.button === 0 && this.isLocked) this.handlers.onPrimary?.(m);
+      if (m.button === 2 && this.isLocked) this.handlers.onSecondary?.(m);
     });
+    // 우클릭 메뉴가 조종을 가로막지 않게
+    this.listen(canvas, 'contextmenu', (e) => e.preventDefault());
     this.listen(document, 'mouseup', (e) => {
       const m = e as MouseEvent;
       if (m.button === 0) this.handlers.onPrimaryRelease?.(m);

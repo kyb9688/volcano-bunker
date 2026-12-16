@@ -4,3 +4,5 @@ export * from './ConfigValidator.ts';
 export * from './DroneRigConfig.ts';
 export * from './ChiselHarvestConfig.ts';
 export * from './VolcanicNodeConfig.ts';
+export * from './ExteriorZonesConfig.ts';
+export * from './ExosuitPartsConfig.ts';

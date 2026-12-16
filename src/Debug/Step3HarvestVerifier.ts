@@ -444,7 +444,7 @@ function testConfigs(): TestResult {
   const nodes = JSON.parse(JSON.stringify(rawNodes)) as { nodes: Array<{ drops: Array<Record<string, unknown>> }> };
   nodes.nodes[0].drops[0].materialType = 'PetrifiedPart';
   t.throws('드롭 표에 PetrifiedPart 거부', () => parseVolcanicNodesConfig(nodes));
-  t.equal('노드 종류 3개', nodesConfig.nodes.length, 3);
+  t.equal('노드 종류 5개 (Step 4: 마그마 결정·유황 분기공 추가)', nodesConfig.nodes.length, 5);
   t.equal('명세 하이패스 140Hz', chisel.audio.stage1HighPassCutoffHz, 140);
   return finishTest('cfg', '채굴 설정 파일 검증', t);
 }

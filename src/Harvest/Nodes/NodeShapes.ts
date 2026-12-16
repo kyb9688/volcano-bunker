@@ -6,12 +6,36 @@ import type { RandomSource } from '../../Core/Formulas/SeededRandom.ts';
  * 모든 좌표는 노드 바닥 중심이 원점인 미터 단위.
  */
 
-export type NodeShapeKind = 'blister' | 'debris' | 'obsidian';
+export type NodeShapeKind = 'blister' | 'debris' | 'obsidian' | 'crystal' | 'vent' | 'petrified';
 
 export function shapeKindForType(nodeTypeId: string): NodeShapeKind {
   if (nodeTypeId.includes('obsidian')) return 'obsidian';
   if (nodeTypeId.includes('debris')) return 'debris';
+  if (nodeTypeId.includes('crystal')) return 'crystal';
+  if (nodeTypeId.includes('vent')) return 'vent';
+  if (nodeTypeId.includes('petrified')) return 'petrified';
   return 'blister';
+}
+
+/** 형상 종류별 몸체 메시 (콜라이더 볼록 껍질도 같은 점을 쓴다). */
+export function buildNodeGeometry(shape: NodeShapeKind, radius: number, height: number, rng: RandomSource): THREE.BufferGeometry {
+  switch (shape) {
+    case 'debris':
+      return buildDebrisGeometry(radius, height, rng);
+    case 'obsidian':
+      return buildBlisterGeometry(radius, height, rng, 0.11);
+    case 'crystal':
+      // 결정 가시는 장식, 몸체는 낮고 거친 현무암 받침
+      return buildBlisterGeometry(radius, height * 0.55, rng, 0.16);
+    case 'vent':
+      // 납작한 분기공 둔덕 (꼭대기 구멍은 장식)
+      return buildBlisterGeometry(radius, height, rng, 0.05);
+    case 'petrified':
+      // 굵게 울퉁불퉁한 용암 껍질 (청록 코어 이음새는 PetrifiedPartNode 장식)
+      return buildBlisterGeometry(radius, height, rng, 0.17);
+    default:
+      return buildBlisterGeometry(radius, height, rng, 0.07);
+  }
 }
 
 /** 용암 기포: 납작한 반구 + 표면 울퉁불퉁 (바닥 테두리는 지면에 붙은 채 유지). */

@@ -1,0 +1,93 @@
+{
+  "gaugeFormulaParams": {
+    "baseMaxGauge": 100.0,
+    "baseDrainPerSec": 1.25,
+    "actionHeatCostPerStrike": 0.45,
+    "heatDecayPerSec": 1.8,
+    "heatToDrainMultiplier": 0.35,
+    "coolantRestoreRatio": 0.45,
+    "coolantHeatClearRatio": 0.8,
+    "warningThresholdRatio": 0.2,
+    "emergencyCargoLossRatio": 0.35
+  },
+  "returnSequence": {
+    "hatchTriggerRadiusMeters": 1.6,
+    "normalDeconDurationSec": 1.5,
+    "emergencyStaticDurationSec": 1.2,
+    "recoveryReportDurationSec": 2.5,
+    "hatchRearmDistanceMeters": 3.0,
+    "sensorPositionMarginMeters": 0.5,
+    "deconDescentMeters": 0.55,
+    "coolantFrostDurationSec": 1.0,
+    "lowGaugeBeepIntervalSec": 0.9
+  },
+  "scanner": {
+    "baseScanRadiusMeters": 28.0,
+    "pulseExpandDurationSec": 1.1,
+    "pingHighlightDurationSec": 3.5,
+    "cooldownSec": 2.5
+  },
+  "terrain": {
+    "maxReliefMeters": 0.12,
+    "reliefWavelengthMeters": 9.0,
+    "hatchFlatRadiusMeters": 4.0,
+    "backWallZ": -165.0,
+    "rearBoundaryZ": 9.0,
+    "ridgeHeightMeters": 5.5,
+    "clearLaneHalfWidthMeters": 1.4,
+    "nodeMinSpacingMeters": 2.2,
+    "partClearRadiusMeters": 3.2,
+    "zoneEdgeMarginMeters": 2.5
+  },
+  "landmarks": {
+    "bunkerAntennaZ": 4.0,
+    "bunkerAntennaHeightMeters": 18.0,
+    "beaconBlinkHz": 1.2,
+    "pylonZ": -95.0,
+    "pylonHeightMeters": 22.0,
+    "calderaZ": -240.0
+  },
+  "zones": [
+    {
+      "zoneId": "ZONE_1A",
+      "displayName": "화산재 외곽",
+      "zRangeMeters": [0.0, 45.0],
+      "halfWidthMeters": 22.0,
+      "zoneHeatMultiplier": 1.0,
+      "ambientHeatVfxIntensity": 0.0,
+      "nodeDistribution": {
+        "lava_blister_basic": 18,
+        "small_buried_debris": 8,
+        "hardened_obsidian_blister": 0
+      }
+    },
+    {
+      "zoneId": "ZONE_1B",
+      "displayName": "매몰 도로 · 변전 초입",
+      "zRangeMeters": [45.0, 100.0],
+      "halfWidthMeters": 26.0,
+      "zoneHeatMultiplier": 1.6,
+      "ambientHeatVfxIntensity": 0.28,
+      "nodeDistribution": {
+        "lava_blister_basic": 12,
+        "small_buried_debris": 10,
+        "hardened_obsidian_blister": 10
+      }
+    },
+    {
+      "zoneId": "ZONE_1C",
+      "displayName": "심층 열기 균열 초입",
+      "zRangeMeters": [100.0, 160.0],
+      "halfWidthMeters": 30.0,
+      "zoneHeatMultiplier": 2.5,
+      "ambientHeatVfxIntensity": 0.65,
+      "nodeDistribution": {
+        "lava_blister_basic": 6,
+        "small_buried_debris": 8,
+        "hardened_obsidian_blister": 16,
+        "magma_crystal_cluster": 8,
+        "sulfur_vent_node": 6
+      }
+    }
+  ]
+}

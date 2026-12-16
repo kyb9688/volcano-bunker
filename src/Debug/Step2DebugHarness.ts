@@ -1,6 +1,6 @@
 /**
  * Step 2 브라우저 디버그 하네스 (개발 빌드 전용).
- * 단축키 — 1/2/3: 치즐 티어 · G: 게이지 100%↔15% · H: 구역 열기 1.0→1.6→2.5 · C: 적재 +4 · X: 적재 비움
+ * 단축키 — 1/2/3: 치즐 티어 · G: 게이지 100%↔15% · H: 구역 열기 1.0→1.6→2.5 (시험장만) · J: 적재 +4 (Step 4: C는 냉각제) · X: 적재 비움
  *          T: 카메라 Y 텔레메트리 그래프 · 클릭: 시선 잠금 / 잠긴 뒤 클릭 = 타격 반동 (Shift = 파쇄 타격)
  * 게이지·열기·적재 값은 실제 시스템(Step 5 이후) 대신 EventBus로 발행해 HUD·후처리가 구독만으로 반응하는지 본다.
  * 자동 점검용 API: window.__volcano.debug
@@ -10,6 +10,7 @@ import type { GameEventBus } from '../Core/Events/EventBus.ts';
 import { GameState } from '../Core/StateMachine/GameState.ts';
 import type { GameStateManager } from '../Core/StateMachine/GameStateManager.ts';
 import type { RigRegistry } from '../Core/StateMachine/RigRegistry.ts';
+import type { RigSpawnPose } from '../Core/Contracts/CommonTypes.ts';
 import type { Stage1BalanceConfig } from '../Data/Configs/ConfigSchema.ts';
 import { RawMaterialType, RigStage } from '../Data/Enums/index.ts';
 import type { CargoHold } from '../Data/Models/CargoHold.ts';
@@ -34,6 +35,15 @@ export interface Step2HarnessDeps {
   readonly gaugeMax: number;
   /** Step 3부터: 1/2/3 키를 뷰모델 직접 전환 대신 치즐 업그레이드 레벨(1/4/7)로 보낸다. */
   readonly onTierKey?: (tier: ChiselTier) => void;
+  /**
+   * Step 4 외부 화산 월드: 실제 DroneGaugeSystem·구역 추적이 있으므로 가짜 게이지/열기 발행을 하지 않고,
+   * G 키는 실제 게이지를 15%↔100%로 맞춘다. 출격 위치는 해치 착륙 패드.
+   */
+  readonly exterior?: {
+    readonly spawn: RigSpawnPose;
+    setGaugeRatio(ratio: number): void;
+    groundHeightAt(x: number, z: number): number;
+  };
 }
 
 const GRAPH_SAMPLES = 240;
@@ -67,9 +77,11 @@ export class Step2DebugHarness {
 
     window.addEventListener('keydown', (e) => this.onKey(e));
     deps.bus.subscribe('GameStateChanged', () => this.refreshSplash());
-    this.publishGauge(1);
     deps.cargo.announce();
-    deps.bus.publish('ZoneHeatChanged', { zoneId: deps.balance.zones[0].id, heatMultiplier: deps.balance.zones[0].heatMultiplier });
+    if (!deps.exterior) {
+      this.publishGauge(1);
+      deps.bus.publish('ZoneHeatChanged', { zoneId: deps.balance.zones[0].id, heatMultiplier: deps.balance.zones[0].heatMultiplier });
+    }
     this.installDebugApi();
   }
 
@@ -77,7 +89,7 @@ export class Step2DebugHarness {
   startSortie(): void {
     const { gsm, rigs } = this.d;
     if (gsm.current === GameState.DRONE_SORTIE_FPV) return;
-    rigs.activate(RigStage.Stage1_Drone, DRONE_SPAWN);
+    rigs.activate(RigStage.Stage1_Drone, this.d.exterior?.spawn ?? DRONE_SPAWN);
     if (gsm.current === GameState.BUNKER_FPS) gsm.requestTransition(GameState.DRONE_LINK_TRANSITION);
     gsm.requestTransition(GameState.DRONE_SORTIE_FPV);
   }
@@ -101,15 +113,21 @@ export class Step2DebugHarness {
         break;
       case 'KeyG':
         this.gaugeLow = !this.gaugeLow;
-        this.publishGauge(this.gaugeLow ? 0.15 : 1);
+        if (this.d.exterior) this.d.exterior.setGaugeRatio(this.gaugeLow ? 0.15 : 1);
+        else this.publishGauge(this.gaugeLow ? 0.15 : 1);
         break;
       case 'KeyH': {
+        if (this.d.exterior) return; // 외부 월드: 구역 열기는 드론 위치로만 정해진다
         const zones = this.d.balance.zones;
         this.heatIndex = (this.heatIndex + 1) % zones.length;
         this.d.bus.publish('ZoneHeatChanged', { zoneId: zones[this.heatIndex].id, heatMultiplier: zones[this.heatIndex].heatMultiplier });
         break;
       }
       case 'KeyC':
+        if (this.d.exterior) return; // 외부 월드: C = 냉각제 카트리지
+        this.d.cargo.tryAddRaw(RawMaterialType.VolcanicSlag, 4);
+        break;
+      case 'KeyJ':
         this.d.cargo.tryAddRaw(RawMaterialType.VolcanicSlag, 4);
         break;
       case 'KeyX':
@@ -154,7 +172,7 @@ export class Step2DebugHarness {
     const el = document.createElement('div');
     el.innerHTML = `<div class="title">DRN-01 // REMOTE LINK</div><div class="sub">클릭하면 드론과 연결해 출격합니다</div>
       <div class="keys">WASD 이동 · 마우스 시선 · 클릭/홀드 치즐 타격 · 1/2/3 치즐 Power Lv.1/4/7 · P/O Power/Speed +1 · R 노드 복구 · V 조준 시험 위치 · B 전이 시험 위치
-        · G 게이지 15% · H 구역 열기 · C/F/X 적재 +4/가득/비움 · T 카메라 그래프 · \` 검증 결과</div>`;
+        · G 게이지 15% · H 구역 열기 · J/F/X 적재 +4/가득/비움 · T 카메라 그래프 · \` 검증 결과</div>`;
     Object.assign(el.style, {
       position: 'fixed', inset: '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px',
       background: 'rgba(28,31,36,0.55)', color: '#F0F8FF', font: '600 14px/1.5 Consolas, "D2Coding", monospace', zIndex: '20', cursor: 'pointer',
@@ -193,6 +211,7 @@ export class Step2DebugHarness {
       KeyG: `게이지 ${this.gaugeLow ? '15%' : '100%'}`,
       KeyH: `구역 열기 ×${this.d.balance.zones[this.heatIndex].heatMultiplier}`,
       KeyC: '적재 +4',
+      KeyJ: '적재 +4',
       KeyX: '적재 비움',
       KeyT: `카메라 그래프 ${this.graphVisible ? 'ON' : 'OFF'}`,
     };
@@ -250,7 +269,7 @@ export class Step2DebugHarness {
         d.drone.setMoveInput({ forward, right });
       },
       teleport: (x: number, z: number, yawDeg = 0) => {
-        d.drone.activateRig({ position: { x, y: 0, z }, yawRad: THREE.MathUtils.degToRad(yawDeg), pitchRad: 0 });
+        d.drone.activateRig({ position: { x, y: d.exterior?.groundHeightAt(x, z) ?? 0, z }, yawRad: THREE.MathUtils.degToRad(yawDeg), pitchRad: 0 });
         d.drone.setMovementEnabled(d.gsm.current === GameState.DRONE_SORTIE_FPV);
       },
       telemetry: () => ({ ...d.drone.cameraRig.lastTelemetry, groundY: d.drone.interpolatedGroundY, roll: d.drone.cameraRig.roll, speed: d.drone.horizontalSpeed }),
@@ -259,7 +278,8 @@ export class Step2DebugHarness {
       viewmodel: () => d.viewmodel.getState(),
       setGauge: (ratio: number) => {
         this.gaugeLow = ratio <= d.balance.gauge.warningThresholdRatio;
-        this.publishGauge(ratio);
+        if (d.exterior) d.exterior.setGaugeRatio(ratio);
+        else this.publishGauge(ratio);
       },
       setHeat: (multiplier: number) => d.bus.publish('ZoneHeatChanged', { zoneId: 'debug', heatMultiplier: multiplier }),
       effects: () => ({ heat: d.effects.heat, warning: d.effects.warning, pulse: d.effects.pulse }),

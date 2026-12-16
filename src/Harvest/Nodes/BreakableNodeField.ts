@@ -50,6 +50,17 @@ export class BreakableNodeField {
     });
   }
 
+  /**
+   * Step 4: 밖에서 만든 노드(석화 파츠 노드 등 하위 클래스)를 같은 조회·조준·갱신 대상으로 등록한다.
+   */
+  adopt(node: BreakableVolcanicNode): void {
+    if (this.byId.has(node.nodeId)) throw new Error(`노드 ID 중복: ${node.nodeId}`);
+    this.nodes.push(node);
+    this.byCollider.set(node.collider.handle, node);
+    this.byId.set(node.nodeId, node);
+    this.root.add(node.root);
+  }
+
   get all(): readonly BreakableVolcanicNode[] {
     return this.nodes;
   }
@@ -77,8 +88,9 @@ export class BreakableNodeField {
     for (const node of this.nodes) node.update(dt, timeSec);
   }
 
-  respawnAll(): void {
-    for (const node of this.nodes) node.respawn();
+  /** 모든 노드 복구. filter를 주면 그 조건에 맞는 노드만 (Step 4: 석화 파츠는 수명 상태가 따로 관리한다). */
+  respawnAll(filter?: (node: BreakableVolcanicNode) => boolean): void {
+    for (const node of this.nodes) if (!filter || filter(node)) node.respawn();
   }
 
   dispose(): void {

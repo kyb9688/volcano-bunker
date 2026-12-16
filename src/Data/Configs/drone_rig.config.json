@@ -44,7 +44,8 @@
     "scanlineDensity": 0.33,
     "heatDistortionAmplitude": 0.0065,
     "effectResponseLambda": 3.0,
-    "warningPulseHz": 1.4,
+    "warningPulseRadPerSec": 8.0,
+    "warningHeatIntensity": 0.55,
     "strikeRangeMinMeters": 1.5,
     "strikeRangeMaxMeters": 2.2,
     "compassSpanDeg": 120

@@ -117,11 +117,16 @@ export class Stage1HarvestKit {
     this.vfx.update(simDt);
   }
 
-  /** 시험장 리셋: 모든 노드 복구, 파편·원석 회수. */
+  /** 시험장 리셋: 일반 노드 복구, 파편·원석 회수. 석화 파츠 노드는 파츠 수명 상태(ExosuitPartField)가 맡는다. */
   reset(): void {
     this.shards.releaseAll();
     this.ores.clear();
-    this.field.respawnAll();
+    this.field.respawnAll((node) => node.partId === null);
+  }
+
+  /** Step 4: 새 출격 때 일반 노드만 되살린다 (파편·원석은 그대로). */
+  respawnRegularNodes(): void {
+    this.field.respawnAll((node) => node.partId === null);
   }
 }
 

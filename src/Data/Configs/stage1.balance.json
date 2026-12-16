@@ -39,7 +39,7 @@
       "effectFormula": { "kind": "linearMultiplier", "baseValue": 100, "factorPerLevel": 0.28 },
       "costs": [{ "currency": "ThermalCell", "formula": { "kind": "exponentialCost", "baseCost": 6, "growthRate": 1.5 } }],
       "provisional": true,
-      "provisionalNote": "BaseGauge 100, 비용 임시값. factor 0.28은 명세값."
+      "provisionalNote": "BaseGauge 100은 Step 4 명세값(exterior_zones gaugeFormulaParams.baseMaxGauge와 일치 검사), factor 0.28은 명세값, 비용 임시값."
     },
     {
       "id": "ThermalCooling",
@@ -75,10 +75,10 @@
       "id": "PartScannerRange",
       "displayName": "파츠 스캐너 범위",
       "effectKey": "ScanRadius",
-      "effectFormula": { "kind": "additiveStep", "baseValue": 18, "stepPerLevel": 8 },
+      "effectFormula": { "kind": "additiveStep", "baseValue": 28, "stepPerLevel": 8 },
       "costs": [{ "currency": "ThermalCell", "formula": { "kind": "exponentialCost", "baseCost": 5, "growthRate": 1.5 } }],
       "provisional": true,
-      "provisionalNote": "BaseScanRadius 18m, StepRadius 8m, 비용 모두 임시값."
+      "provisionalNote": "BaseScanRadius 28m는 Step 4 명세값(exterior_zones.config.json scanner.baseScanRadiusMeters와 일치 검사). StepRadius 8m, 비용은 임시값."
     },
     {
       "id": "RefineryYield",

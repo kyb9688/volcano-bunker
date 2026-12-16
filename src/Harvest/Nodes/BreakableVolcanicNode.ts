@@ -11,7 +11,7 @@ import type { ExosuitPartId } from '../../Data/Enums/index.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 import { createCrackMaterial } from './CrackMaterial.ts';
 import type { CrackUniforms } from './CrackMaterial.ts';
-import { buildBlisterGeometry, buildDebrisGeometry, hullPoints, shapeKindForType } from './NodeShapes.ts';
+import { buildNodeGeometry, hullPoints, shapeKindForType } from './NodeShapes.ts';
 import type { NodeShapeKind } from './NodeShapes.ts';
 
 type RapierModule = typeof RAPIER;
@@ -22,6 +22,8 @@ export interface NodePlacement {
   readonly x: number;
   readonly z: number;
   readonly yawRad?: number;
+  /** Step 4: 바닥 높이 (지형 기복 위에 놓을 때). 없으면 0. */
+  readonly y?: number;
   /** 석화 파츠가 묻힌 노드라면 그 파츠 (파쇄 시 청록 코어 파츠가 튀어나온다). */
   readonly partId?: ExosuitPartId;
 }
@@ -33,6 +35,8 @@ export interface BreakableNodeOptions {
   readonly placement: NodePlacement;
   readonly crackStages: number;
   readonly seed: number;
+  /** Step 4: 형상을 노드 종류 이름 대신 직접 지정 (석화 파츠 껍질 등). */
+  readonly shapeOverride?: NodeShapeKind;
 }
 
 /** 균열 단계별 셰이더 목표값: [퍼짐 반경 0~1, 열압 발광]. Stage 2 발광 = Stage 1의 2배. */
@@ -57,8 +61,11 @@ export class BreakableVolcanicNode implements IBreakableNode {
   readonly shardMaterial: THREE.MeshStandardMaterial;
 
   private readonly crackStages: number;
-  private readonly body: THREE.Mesh;
-  private readonly uniforms: CrackUniforms;
+  protected readonly body: THREE.Mesh;
+  protected readonly uniforms: CrackUniforms;
+  /** 몸체에 붙은 장식 (철근·결정 가시·유황 테 등). 파쇄 때 함께 사라지고 재배치 때 돌아온다. */
+  protected readonly decor = new THREE.Group();
+  private readonly decorTimers: THREE.ShaderMaterial[] = [];
   private readonly floorPatch: THREE.Group;
   private readonly smoke: THREE.Points;
   private readonly smokeMaterial: THREE.ShaderMaterial;
@@ -76,14 +83,12 @@ export class BreakableVolcanicNode implements IBreakableNode {
     this.partId = placement.partId ?? null;
     this.crackStages = options.crackStages;
     this.durability = type.maxDurability;
-    this.shape = shapeKindForType(type.nodeTypeId);
-    this.basePosition = new THREE.Vector3(placement.x, 0, placement.z);
+    this.shape = options.shapeOverride ?? shapeKindForType(type.nodeTypeId);
+    const baseY = placement.y ?? 0;
+    this.basePosition = new THREE.Vector3(placement.x, baseY, placement.z);
 
     const rng = createSeededRandom(options.seed);
-    const geometry =
-      this.shape === 'debris'
-        ? buildDebrisGeometry(type.radiusMeters, type.heightMeters, rng)
-        : buildBlisterGeometry(type.radiusMeters, type.heightMeters, rng, this.shape === 'obsidian' ? 0.11 : 0.07);
+    const geometry = buildNodeGeometry(this.shape, type.radiusMeters, type.heightMeters, rng);
     const look = SHAPE_LOOKS[this.shape];
     const { material, uniforms } = createCrackMaterial({
       color: look.color,
@@ -101,7 +106,16 @@ export class BreakableVolcanicNode implements IBreakableNode {
     this.root.position.copy(this.basePosition);
     this.root.rotation.y = placement.yawRad ?? 0;
     this.root.add(this.body);
-    if (this.shape === 'debris') this.root.add(buildRebar(type, rng));
+    this.decor.name = 'Decor';
+    this.root.add(this.decor);
+    if (this.shape === 'debris') this.decor.add(buildRebar(type, rng));
+    if (this.shape === 'crystal') this.decor.add(buildCrystalSpikes(type, rng));
+    if (this.shape === 'vent') {
+      this.decor.add(buildSulfurCrust(type, rng));
+      const steam = buildHeatSmoke(type.radiusMeters * 0.5, type.heightMeters, rng, [0.86, 0.84, 0.72], 1.6, 0.26);
+      this.decor.add(steam.points);
+      this.decorTimers.push(steam.material);
+    }
 
     this.shardMaterial = new THREE.MeshStandardMaterial({
       color: look.color,
@@ -125,7 +139,7 @@ export class BreakableVolcanicNode implements IBreakableNode {
     // 물리: 형상 그대로의 볼록 껍질 (바닥 아래로 묻힌 부분은 지면 높이로 자름)
     const R = options.rapier;
     const desc = (R.ColliderDesc.convexHull(hullPoints(geometry, 0)) ?? R.ColliderDesc.ball(type.radiusMeters))
-      .setTranslation(placement.x, 0, placement.z)
+      .setTranslation(placement.x, baseY, placement.z)
       .setRotation(yawQuaternion(placement.yawRad ?? 0))
       .setCollisionGroups(GROUPS_BREAKABLE_NODE)
       .setSolverGroups(GROUPS_BREAKABLE_NODE);
@@ -222,6 +236,7 @@ export class BreakableVolcanicNode implements IBreakableNode {
     u.uHeat.value = dampScalar(u.uHeat.value, this.heatTarget, VISUAL_LAMBDA * 0.5, dt);
     u.uHighlight.value = dampScalar(u.uHighlight.value, this.targeted ? 1 : 0, VISUAL_LAMBDA, dt);
     this.smokeMaterial.uniforms.uTime.value = timeSec;
+    for (const m of this.decorTimers) m.uniforms.uTime.value = timeSec;
   }
 
   /** 처음 상태로 되돌린다 (디버그 재배치). */
@@ -233,9 +248,7 @@ export class BreakableVolcanicNode implements IBreakableNode {
     this.crackTarget = this.heatTarget = 0;
     this.uniforms.uCrack.value = this.uniforms.uHeat.value = this.uniforms.uHighlight.value = 0;
     this.body.visible = true;
-    this.root.children.forEach((c) => {
-      if (c.name === 'Rebar') c.visible = true;
-    });
+    this.decor.visible = true;
     this.floorPatch.visible = false;
     this.smoke.visible = false;
     this.collider.setEnabled(true);
@@ -260,14 +273,13 @@ export class BreakableVolcanicNode implements IBreakableNode {
     this.smoke.visible = this.stage >= 2;
   }
 
-  private shatter(): void {
+  /** 파열 처리. 하위 클래스(석화 파츠)는 super.shatter() 뒤에 자기 연출을 덧붙인다. */
+  protected shatter(): void {
     this.shattered = true;
     this.targeted = false;
     this.collider.setEnabled(false);
     this.body.visible = false;
-    this.root.children.forEach((c) => {
-      if (c.name === 'Rebar') c.visible = false;
-    });
+    this.decor.visible = false;
     this.smoke.visible = false;
     if (this.type.revealsCivilizationFloor) this.floorPatch.visible = true;
   }
@@ -280,6 +292,12 @@ const SHAPE_LOOKS: Readonly<Record<NodeShapeKind, { color: string; roughness: nu
   debris: { color: '#7A746C', roughness: 0.85, metalness: 0.25, grain: 0.2 },
   // 검고 매끈한 흑요석 껍질
   obsidian: { color: '#24262B', roughness: 0.28, metalness: 0.15, grain: 0.1 },
+  // Step 4: 마그마 결정 군락의 검붉은 현무암 받침
+  crystal: { color: '#3A2A26', roughness: 0.7, metalness: 0.1, grain: 0.18 },
+  // Step 4: 유황 분기공의 누런 재 둔덕
+  vent: { color: '#A39A78', roughness: 0.95, metalness: 0.02, grain: 0.16 },
+  // Step 4: 석화 파츠를 감싼 어두운 용암 껍질
+  petrified: { color: '#2B2724', roughness: 0.82, metalness: 0.12, grain: 0.22 },
 };
 
 function yawQuaternion(yaw: number): { x: number; y: number; z: number; w: number } {
@@ -337,8 +355,65 @@ function buildCivilizationFloorPatch(radius: number, rng: () => number): THREE.G
   return group;
 }
 
-/** Stage 2 열기 연기: 셰이더로 순환하는 소수 입자 (CPU 갱신 없음). */
-function buildHeatSmoke(radius: number, height: number, rng: () => number): { points: THREE.Points; material: THREE.ShaderMaterial } {
+/** 마그마 결정: 받침 위로 솟은 육각 결정 가시 (#FF4D1A 자체 발광). */
+function buildCrystalSpikes(type: VolcanicNodeTypeConfig, rng: () => number): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'CrystalSpikes';
+  const material = new THREE.MeshStandardMaterial({
+    color: '#5A1A10',
+    emissive: VolcanicPaletteTokens.HeatDangerOrange.hex.min,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+    metalness: 0.1,
+    flatShading: true,
+  });
+  const count = 6;
+  for (let i = 0; i < count; i++) {
+    const len = type.heightMeters * (0.7 + rng() * 0.7);
+    const geo = new THREE.CylinderGeometry(0, 0.06 + rng() * 0.04, len, 6).translate(0, len / 2, 0);
+    const spike = new THREE.Mesh(geo, material);
+    const a = (i / count) * Math.PI * 2 + rng() * 0.6;
+    const r = type.radiusMeters * (i === 0 ? 0 : 0.25 + rng() * 0.35);
+    spike.position.set(Math.cos(a) * r, type.heightMeters * 0.45, Math.sin(a) * r);
+    spike.rotation.set(Math.cos(a) * 0.45 * (r > 0 ? 1 : 0), 0, -Math.sin(a) * 0.45 * (r > 0 ? 1 : 0));
+    group.add(spike);
+  }
+  return group;
+}
+
+/** 유황 분기공: 구멍 둘레의 노란 유황 결정 테. */
+function buildSulfurCrust(type: VolcanicNodeTypeConfig, rng: () => number): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'SulfurCrust';
+  const material = new THREE.MeshStandardMaterial({ color: '#D8C23C', emissive: '#6B5A00', emissiveIntensity: 0.35, roughness: 0.8, metalness: 0 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(type.radiusMeters * 0.32, 0.05, 6, 18).rotateX(Math.PI / 2), material);
+  rim.position.y = type.heightMeters * 0.95;
+  group.add(rim);
+  const hole = new THREE.Mesh(
+    new THREE.CircleGeometry(type.radiusMeters * 0.3, 16).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: '#1A1408' }),
+  );
+  hole.position.y = type.heightMeters * 0.97;
+  group.add(hole);
+  for (let i = 0; i < 7; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = type.radiusMeters * (0.45 + rng() * 0.4);
+    const lump = new THREE.Mesh(new THREE.DodecahedronGeometry(0.04 + rng() * 0.04, 0), material);
+    lump.position.set(Math.cos(a) * r, type.heightMeters * (0.55 - (r / type.radiusMeters) * 0.45), Math.sin(a) * r);
+    group.add(lump);
+  }
+  return group;
+}
+
+/** Stage 2 열기 연기 (그리고 Step 4 분기공 증기): 셰이더로 순환하는 소수 입자 (CPU 갱신 없음). */
+function buildHeatSmoke(
+  radius: number,
+  height: number,
+  rng: () => number,
+  rgb: readonly [number, number, number] = [0.42, 0.39, 0.36],
+  rise = 0.9,
+  alpha = 0.32,
+): { points: THREE.Points; material: THREE.ShaderMaterial } {
   const count = 10;
   const seeds = new Float32Array(count * 4);
   for (let i = 0; i < count; i++) {
@@ -354,7 +429,13 @@ function buildHeatSmoke(radius: number, height: number, rng: () => number): { po
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { uTime: { value: 0 }, uBaseY: { value: height * 0.8 }, uRise: { value: 0.9 } },
+    uniforms: {
+      uTime: { value: 0 },
+      uBaseY: { value: height * 0.8 },
+      uRise: { value: rise },
+      uColor: { value: new THREE.Vector3(rgb[0], rgb[1], rgb[2]) },
+      uAlpha: { value: alpha },
+    },
     vertexShader: /* glsl */ `
       attribute vec4 aSeed;
       uniform float uTime;
@@ -371,11 +452,13 @@ function buildHeatSmoke(radius: number, height: number, rng: () => number): { po
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uAlpha;
       varying float vAlpha;
       void main() {
         float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.1, d) * vAlpha * 0.32;
-        gl_FragColor = vec4(vec3(0.42, 0.39, 0.36), a);
+        float a = smoothstep(0.5, 0.1, d) * vAlpha * uAlpha;
+        gl_FragColor = vec4(uColor, a);
       }`,
   });
   return { points: new THREE.Points(geometry, material), material };

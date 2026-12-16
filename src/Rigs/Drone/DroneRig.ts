@@ -115,6 +115,11 @@ export class DroneRig implements IPlayerRig {
     }
   }
 
+  /** Step 4: 귀환 해치 센서가 교차를 판정할 캡슐 콜라이더 (출격 전이면 null). */
+  get physicsCollider(): RAPIER.Collider | null {
+    return this.collider;
+  }
+
   getCameraAnchor(): CameraAnchor {
     return { node: this.cameraRig.eyeNode, eyeHeightMeters: this.eyeHeightMeters, fovDeg: this.config.camera.fovDeg };
   }
@@ -224,7 +229,8 @@ export class DroneRig implements IPlayerRig {
     // 4) 장애물에 부딪히고 미끄러지는 실제 이동량 계산
     const desired = { x: this.velocityXZ.x * dt, y: this.velocityY * dt, z: this.velocityXZ.y * dt };
     // 파쇄 파편은 드론 길을 막지 않는다: 지형·파괴 노드하고만 부딪히는 그룹으로 이동 계산
-    this.controller.computeColliderMovement(this.collider, desired, undefined, GROUPS_DRONE);
+    // Step 4: 귀환 해치 같은 센서(통과형 트리거)는 막는 벽이 아니다
+    this.controller.computeColliderMovement(this.collider, desired, this.rapier.QueryFilterFlags.EXCLUDE_SENSORS, GROUPS_DRONE);
     const moved = this.controller.computedMovement();
     this.grounded = this.controller.computedGrounded();
     if (this.grounded && this.velocityY < 0) this.velocityY = 0;

@@ -1,0 +1,55 @@
+{
+  "parts": [
+    {
+      "partId": "Legs",
+      "displayName": "유압 다리 구동계",
+      "spawnZoneId": "ZONE_1A",
+      "spawnPosition": [-6.5, 0.0, -34.0],
+      "shellDurability": 60,
+      "requiredChiselTier": 1,
+      "verticalClueType": "ProtrudingPipeWithSteam"
+    },
+    {
+      "partId": "ChestArmor",
+      "displayName": "방열 흉부 장갑",
+      "spawnZoneId": "ZONE_1B",
+      "spawnPosition": [11.0, 0.0, -68.0],
+      "shellDurability": 110,
+      "requiredChiselTier": 1,
+      "verticalClueType": "BuriedVehicleChassis"
+    },
+    {
+      "partId": "OxygenBackpack",
+      "displayName": "산소·냉각 백팩",
+      "spawnZoneId": "ZONE_1B",
+      "spawnPosition": [-12.5, 0.0, -88.0],
+      "shellDurability": 130,
+      "requiredChiselTier": 2,
+      "verticalClueType": "SubstationAntennaWithLight"
+    },
+    {
+      "partId": "HelmetVisor",
+      "displayName": "강화 바이저 헬멧",
+      "spawnZoneId": "ZONE_1C",
+      "spawnPosition": [9.5, 0.0, -124.0],
+      "shellDurability": 180,
+      "requiredChiselTier": 2,
+      "verticalClueType": "ThermalLightBeam"
+    },
+    {
+      "partId": "PileBunkerArm",
+      "displayName": "유압 파일 벙커 팔",
+      "spawnZoneId": "ZONE_1C",
+      "spawnPosition": [-4.0, 0.0, -148.0],
+      "shellDurability": 240,
+      "requiredChiselTier": 3,
+      "verticalClueType": "ThermalLightBeamAndSteam"
+    }
+  ],
+  "shell": {
+    "heightMeters": 0.72,
+    "radiusMeters": 0.78,
+    "clueHeightMinMeters": 2.5,
+    "clueHeightMaxMeters": 4.0
+  }
+}
