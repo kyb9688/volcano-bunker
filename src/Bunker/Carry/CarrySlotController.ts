@@ -126,6 +126,7 @@ export class CarrySlotController {
     const check = receiver.canReceive(item);
     if (!check.ok) {
       this.deny(check.reason);
+      receiver.onReceiveDenied?.(item, check.reason);
       return false;
     }
     this.held = null;

@@ -37,4 +37,6 @@ export interface ICarryReceiver {
   receive(item: ICarryableItem): boolean;
   /** 포커스 라벨: 예 "[E] 회수함에 되돌려 놓기". */
   receivePrompt(item: ICarryableItem): string;
+  /** Step 6 추가(선택): 놓기를 시도했다가 거절됐을 때 설비 쪽 피드백 (호퍼 테두리 점멸 등). */
+  onReceiveDenied?(item: ICarryableItem, reason: string): void;
 }

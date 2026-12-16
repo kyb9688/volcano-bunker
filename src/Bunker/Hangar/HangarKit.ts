@@ -66,7 +66,7 @@ export interface HangarBuildContext {
   readonly root: THREE.Group;
   readonly colliders: RAPIER.Collider[];
   /** 시선 상호작용 대상 등록 (콜라이더 handle → 대상). */
-  registerInteractable(collider: RAPIER.Collider, target: IInteractable, receiver?: ICarryReceiver): void;
+  registerInteractable(collider: RAPIER.Collider, target: IInteractable, receiver?: ICarryReceiver, id?: string): void;
 }
 
 export interface BoxOptions {

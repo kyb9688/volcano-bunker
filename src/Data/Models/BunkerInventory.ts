@@ -8,11 +8,21 @@ export interface CurrencyCost {
 }
 
 /**
+ * Step 6: 가공 재화 쪽만 보는 좁은 계약 (배출 트레이 회수 → 합산 → BunkerInventoryChanged 발행).
+ * 드론 출격 쪽(냉각제 C 키)도 같은 BunkerInventory를 읽으므로 회수한 CoolantCartridge가 자동으로 공유된다.
+ */
+export interface BunkerCurrencyInventory {
+  currency(type: ProcessedCurrencyType): number;
+  addCurrency(type: ProcessedCurrencyType, amount: number): void;
+  currencySnapshot(): Readonly<Record<ProcessedCurrencyType, number>>;
+}
+
+/**
  * 벙커 쪽 재고 모델.
  * - 회수함(Recovery Bin): 드론이 가져온 1차 원자재가 물리적으로 쌓이는 곳
  * - 가공 재화: 합금 주괴·열전지·냉각제
  */
-export class BunkerInventory {
+export class BunkerInventory implements BunkerCurrencyInventory {
   private readonly bin = new Map<RawMaterialType, number>();
   private readonly currencies = new Map<ProcessedCurrencyType, number>();
 

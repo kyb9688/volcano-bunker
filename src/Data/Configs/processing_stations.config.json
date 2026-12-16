@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "yieldUpgradeId": "RefineryYield",
+  "yieldFormula": {
+    "baseMultiplier": 1.0,
+    "factorPerLevel": 0.15
+  },
+  "stations": [
+    {
+      "stationId": "furnace_caster",
+      "displayName": "고압 용광로 & 주조기",
+      "acceptedInputs": ["VolcanicSlag", "CharredScrap"],
+      "rawUnitsPerBatch": 3,
+      "baseOutputPerBatch": 1,
+      "outputCurrency": "RebuildAlloy",
+      "immediateCycleDurationSec": 2.4,
+      "backgroundCycleDurationSec": 3.5,
+      "maxTrayVisibleItems": 24,
+      "localOffsetFromWorkshop": [0.0, 0.0, -6.5],
+      "spectacle": {
+        "actuatorTravelSec": 0.3,
+        "actuatorTravel": 65,
+        "processStartSec": 0.8,
+        "processEndSec": 1.3,
+        "peakSec": 0.8,
+        "ventStartSec": 0.6,
+        "ventDurationSec": 1.6,
+        "ejectStartSec": 2.2,
+        "idleColor": "#5A1206",
+        "peakColor": "#FF8A00",
+        "peakEmissiveIntensity": 6.0,
+        "productCoolDurationSec": 5.0
+      }
+    },
+    {
+      "stationId": "thermal_extractor",
+      "displayName": "열에너지 추출·압축기",
+      "acceptedInputs": ["RawObsidian", "MagmaCrystal"],
+      "rawUnitsPerBatch": 2,
+      "baseOutputPerBatch": 1,
+      "outputCurrency": "ThermalCell",
+      "immediateCycleDurationSec": 2.2,
+      "backgroundCycleDurationSec": 3.2,
+      "maxTrayVisibleItems": 24,
+      "localOffsetFromWorkshop": [0.0, 0.0, 0.0],
+      "spectacle": {
+        "actuatorTravelSec": 0.15,
+        "actuatorTravel": 0.06,
+        "processStartSec": 0.15,
+        "processEndSec": 1.25,
+        "peakSec": 1.25,
+        "ventStartSec": 1.25,
+        "ventDurationSec": 0.6,
+        "ejectStartSec": 1.85,
+        "idleColor": "#0A2A30",
+        "peakColor": "#00E5FF",
+        "peakEmissiveIntensity": 5.0,
+        "productCoolDurationSec": 0.0
+      }
+    },
+    {
+      "stationId": "chemical_refiner",
+      "displayName": "화학 정제기",
+      "acceptedInputs": ["SulfurDust"],
+      "rawUnitsPerBatch": 2,
+      "baseOutputPerBatch": 1,
+      "outputCurrency": "CoolantCartridge",
+      "immediateCycleDurationSec": 2.5,
+      "backgroundCycleDurationSec": 3.8,
+      "maxTrayVisibleItems": 16,
+      "localOffsetFromWorkshop": [0.0, 0.0, 6.5],
+      "spectacle": {
+        "actuatorTravelSec": 0.35,
+        "actuatorTravel": 90,
+        "processStartSec": 0.35,
+        "processEndSec": 2.05,
+        "peakSec": 2.05,
+        "ventStartSec": 0.35,
+        "ventDurationSec": 1.7,
+        "ejectStartSec": 2.2,
+        "idleColor": "#6E6D68",
+        "peakColor": "#00E5FF",
+        "peakEmissiveIntensity": 2.2,
+        "productCoolDurationSec": 0.0
+      }
+    }
+  ],
+  "hopper": {
+    "dumpDurationSec": 0.45,
+    "crateTiltDeg": 118,
+    "grainCount": 14,
+    "rejectFlashColor": "#FF4D1A",
+    "rejectFlashDurationSec": 0.6,
+    "rejectFlashBlinks": 3
+  },
+  "tray": {
+    "collectRadiusMeters": 1.2,
+    "magnetDurationSec": 0.38,
+    "itemDropDurationSec": 0.34,
+    "itemEjectIntervalSec": 0.12
+  },
+  "powerSurge": {
+    "pulseTravelSec": 0.6,
+    "pulseWidth": 0.07,
+    "pulseGain": 7.0,
+    "lightMultiplier": 1.45,
+    "lightSurgeSec": 0.5,
+    "lightSettleSec": 0.35,
+    "backgroundPulseGain": 2.2
+  },
+  "audio": {
+    "hopperGain": 0.3,
+    "furnaceGain": 0.3,
+    "thermalGain": 0.28,
+    "chemicalGain": 0.26,
+    "collectGain": 0.22,
+    "trayGain": 0.16
+  }
+}

@@ -43,6 +43,15 @@ const MATERIAL_LOOKS: Readonly<Record<RawMaterialType, MaterialLook>> = {
   PetrifiedPart: { color: '#7C8088', metalness: 0.5, roughness: 0.6, emissive: VolcanicPaletteTokens.RestorationCyan.hex.min, emissiveIntensity: 0.12, geometry: () => new THREE.BoxGeometry(1.4, 0.9, 1.4) },
 };
 
+/** Step 6: 호퍼로 쏟아지는 원석 알갱이 메시 재료 (바구니 속 원석과 같은 모양·색). */
+export function createRawMaterialGrain(material: RawMaterialType): { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } {
+  const look = MATERIAL_LOOKS[material];
+  return {
+    geometry: look.geometry(),
+    material: new THREE.MeshStandardMaterial({ color: look.color, metalness: look.metalness, roughness: look.roughness, emissive: look.emissive, emissiveIntensity: look.emissiveIntensity, flatShading: true }),
+  };
+}
+
 /** 바구니 안 원석 메시 수: ceil(수량 / 용량 × 8), 최소 1. */
 export function crateRockCount(units: number, capacity: number): number {
   return Math.max(1, Math.min(8, Math.ceil((units / capacity) * 8)));

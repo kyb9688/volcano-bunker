@@ -74,7 +74,7 @@
     "recoveryBin": { "position": [3.4, 0.0, -12.4], "sizeMeters": [1.8, 0.75, 1.2], "slotColumns": 3, "slotRows": 2, "layers": 2, "overflowStart": [5.2, 0.0, -13.2], "overflowStepMeters": 0.62, "overflowColumns": 4 },
     "exosuitDock": { "position": [0.0, 0.0, 2.0], "platformSizeMeters": 4.2, "frameHeightMeters": 2.1, "leverOffset": [2.6, 0.0, -1.9] },
     "titanDock": { "position": [0.0, 0.0, 9.6], "heightMeters": 7.5, "widthMeters": 8.0, "depthMeters": 4.0 },
-    "workshopRight": { "x": 8.5, "pedestalZ": [-6.0, 0.0, 6.0], "pedestalSizeMeters": 2.4, "socketX": 6.1 },
+    "workshopRight": { "x": 8.5, "pedestalZ": [-6.5, 0.0, 6.5], "pedestalSizeMeters": 2.4, "socketX": 6.1 },
     "workshopLeft": { "x": -8.5, "benchZ": -2.5, "benchSizeMeters": [2.2, 0.92, 1.1], "spotHeightMeters": 4.2 },
     "backStair": { "z": 12.8, "startX": -0.4 },
     "gantryBridgeZ": 5.5

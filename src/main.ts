@@ -11,6 +11,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AudioBandRouter } from './Audio/AudioBandRouter.ts';
 import { BunkerHangarAudio } from './Audio/BunkerHangarAudio.ts';
+import { WorkshopProcessingAudio } from './Audio/WorkshopProcessingAudio.ts';
 import { Stage1ChiselAudio } from './Audio/Stage1ChiselAudio.ts';
 import { buildBunkerHangar } from './Bunker/BunkerHangar.ts';
 import { resolveViewLayers } from './Bunker/ViewLayers.ts';
@@ -47,6 +48,9 @@ import { runStep3Verification } from './Debug/Step3HarvestVerifier.ts';
 import { Step4ExteriorHarness } from './Debug/Step4ExteriorHarness.ts';
 import { runStep4Verification } from './Debug/Step4ExteriorVerifier.ts';
 import { runStep5Verification } from './Debug/Step5BunkerVerifier.ts';
+import { Step6WorkshopHarness } from './Debug/Step6WorkshopHarness.ts';
+import { runStep6Verification } from './Debug/Step6WorkshopVerifier.ts';
+import { loadProcessingStationsConfig } from './Data/Configs/ProcessingStationsConfig.ts';
 import { STEP3_NODE_PLACEMENTS } from './Debug/Step3NodeField.ts';
 import { BUNKER_HATCH_POSITION, DRONE_SPAWN, buildTestRangePhysics } from './Debug/Step2TestRange.ts';
 import { buildTestRangeVisuals } from './Debug/Step2TestRangeVisuals.ts';
@@ -151,6 +155,10 @@ async function boot(): Promise<void> {
 
   // ── Step 5 벙커 격납고 + 인간 1.8m 리그 (외부 탐사 모드에서만) ──
   let bunkerAudio: BunkerHangarAudio | null = null;
+  let workshopAudio: WorkshopProcessingAudio | null = null;
+  const processingConfig = hangarConfig ? loadProcessingStationsConfig() : null;
+  const collectorFeet = new THREE.Vector3();
+  const collectorHand = new THREE.Vector3();
   let link: ConsoleLinkTransitionController | null = null;
   let carry: CarrySlotController | null = null;
   let interaction: BunkerInteractionController | null = null;
@@ -176,6 +184,24 @@ async function boot(): Promise<void> {
           onLinkRequested: () => link?.beginSortie(),
         },
         deny: () => bunkerAudio?.playDeny(),
+        // Step 6: 2차 가공 공방 — RefineryYield 레벨, 오디오, 근접 회수(벙커 1인칭일 때만), 드론 출격 중 상태 기록
+        processing: {
+          config: processingConfig ?? undefined,
+          hooks: {
+            refineryYieldLevel: () => upgrades.levelOf('RefineryYield'),
+            audio: () => workshopAudio,
+            gameState: () => gsm.current,
+            collector: () => {
+              if (!human?.isActive || gsm.current !== GameState.BUNKER_FPS) return null;
+              collectorFeet.copy(human.interpolatedPosition);
+              const eye = human.getCameraAnchor().node;
+              eye.updateWorldMatrix(true, false);
+              eye.getWorldPosition(collectorHand);
+              collectorHand.y -= 0.45;
+              return { feet: collectorFeet, hand: collectorHand };
+            },
+          },
+        },
       })
     : null;
   if (hangar) {
@@ -193,6 +219,7 @@ async function boot(): Promise<void> {
     const ctx = audioRouter.unlock();
     if (!chiselAudio && audioRouter.inputNode) chiselAudio = new Stage1ChiselAudio(ctx, audioRouter.inputNode, chiselConfig.audio);
     if (!bunkerAudio && hangarConfig && audioRouter.inputNode) bunkerAudio = new BunkerHangarAudio(ctx, audioRouter.inputNode, hangarConfig.audio);
+    if (!workshopAudio && processingConfig && audioRouter.inputNode) workshopAudio = new WorkshopProcessingAudio(ctx, audioRouter.inputNode, processingConfig.audio);
   };
   const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
   drone.cameraRig.punchRecoveryLambda = chiselConfig.impactFeel.cameraPunchRecoveryLambda;
@@ -278,7 +305,7 @@ async function boot(): Promise<void> {
       onLinkStarted: () => interaction?.clearFocus(),
       audio: () => bunkerAudio,
     });
-    bunkerHud = new BunkerHud(app, bus, gsm.current);
+    bunkerHud = new BunkerHud(app, bus, gsm.current, inventory.currencySnapshot());
   }
   const humanControl = () => (human?.isActive ?? false) && gsm.current === GameState.BUNKER_FPS;
 
@@ -357,6 +384,10 @@ async function boot(): Promise<void> {
           startPose: hangarConfig.layout.startPose,
           binPosition: hangarConfig.layout.recoveryBin.position,
         })
+      : null;
+  const step6 =
+    step5 && hangar && human && carry && processingConfig && bunkerHud
+      ? new Step6WorkshopHarness({ bus, gsm, hangar, carry, human, bunker: step5, upgrades, inventory, bunkerHud, config: processingConfig, audio: () => workshopAudio })
       : null;
   renderer.domElement.addEventListener('pointerdown', unlockAudio, { once: true });
   if (human && hangar && hangarConfig) {
@@ -452,6 +483,7 @@ async function boot(): Promise<void> {
     if (humanView) hangar?.console.renderPreview(renderer, scene, dt, 0.1);
     bunkerHud?.update(dt);
     step5?.update(dt);
+    step6?.update();
 
     const eye = drone.getCameraAnchor().node;
     eye.updateWorldMatrix(true, false);
@@ -474,14 +506,15 @@ async function boot(): Promise<void> {
   });
 }
 
-/** Step 1~5 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
+/** Step 1~6 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
 async function runVerifiers(): Promise<void> {
   const step1 = runStep1Verification(console);
   const step2 = await runStep2Verification(console);
   const step3 = await runStep3Verification(console);
   const step4 = await runStep4Verification(console);
   const step5 = await runStep5Verification(console);
-  for (const report of [step1, step2, step3, step4, step5]) if (!report.pass) showVerifierOverlay(report);
+  const step6 = await runStep6Verification(console);
+  for (const report of [step1, step2, step3, step4, step5, step6]) if (!report.pass) showVerifierOverlay(report);
 }
 
 void boot();

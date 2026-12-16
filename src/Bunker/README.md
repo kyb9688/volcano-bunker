@@ -14,7 +14,10 @@ Step 5: 개방형 수직 격납고 벙커 화이트박스 + 인간 1.8m 1인칭 
 | `Carry/` | 양손 운반 (`CarrySlotController`: 들기 0.28초·흔들림·G 내려놓기), 원석 바구니·파츠 실물 |
 | `Interaction/` | 시선 구 캐스트 2.4m 상호작용, 벙커 HUD(조준점·라벨·안내·운반 표시) |
 | `Recovery/BunkerRecoveryBin.ts` | 재고 ↔ 회수함 실물 맞추기 (바구니 10개 단위, 손실 뒤 남은 양만 스폰) |
+| `Processing/` | Step 6 2차 가공 공방: `BaseProcessingStation`(IDLE → ACTIVE_SPECTACLE → BACKGROUND_RUNNING, 소수 나머지 버퍼, 자동화 소켓) + `FurnaceStation`·`ThermalExtractorStation`·`ChemicalRefinerStation`, 호퍼(`HopperIntake`), 배출 트레이(`OutputTray`), 입자·배선 펄스(`WorkshopFx`), 조립(`ProcessingWorkshop`) |
 | `Console/` | 원격 관제 콘솔(모니터 미리보기), 0.65초 줌 → 0.35초 동기화 글리치 → 출격 / 귀환 핸드오프 |
 
-검증: `node src/Debug/runVerifiers.ts` (Step 5 = `Debug/Step5BunkerVerifier.ts`), 브라우저 `window.__volcano.bunker`, 키 6·7·8·U.
-Step 6~8 예정: 2차 가공 공방 3종 물리 공정(`IProcessingStation`), 파츠 복원, 엑소슈트 조립.
+검증: `node src/Debug/runVerifiers.ts` (Step 5 = `Debug/Step5BunkerVerifier.ts`, Step 6 = `Debug/Step6WorkshopVerifier.ts`),
+브라우저 `window.__volcano.bunker` (키 6·7·8·U), `window.__volcano.workshop` (키 5 공방 순간이동 · Y RefineryYield +1 · I 시험 원석 바구니).
+가공 설비 수치는 모두 `Data/Configs/processing_stations.config.json`, 정제 배율은 stage1 RefineryYield 수식(1.0 + 0.15 × (Lv − 1))에서 온다.
+Step 7~8 예정: 파츠 복원대 10초 수동 박리 의식, 엑소슈트 도크 장착.

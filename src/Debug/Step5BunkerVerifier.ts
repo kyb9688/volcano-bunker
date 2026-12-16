@@ -50,7 +50,7 @@ import { buildBoundaryWalls, buildExteriorLayout } from '../World/Terrain/Exteri
 import { CaptureLogger, TestCase, buildReport, finishTest } from './VerifierKit.ts';
 import type { TestResult, VerificationReport } from './VerifierKit.ts';
 
-const DT = 1 / 60;
+export const DT = 1 / 60;
 const droneConfig = loadDroneRigConfig();
 const balance = loadStage1BalanceConfig();
 const chisel = loadChiselHarvestConfig();
@@ -64,7 +64,7 @@ const SEQ = zonesConfig.returnSequence;
 const effectAt = (id: string, level = 1) => evaluateFormula(findUpgrade(balance, id).effectFormula, level);
 const deg = THREE.MathUtils.degToRad;
 
-interface Sim {
+export interface Sim {
   readonly world: RAPIER.World;
   readonly bus: EventBus<GameEventMap>;
   readonly gsm: GameStateManager;
@@ -91,7 +91,8 @@ interface Sim {
 
 let cachedLayout: ReturnType<typeof buildExteriorLayout> | null = null;
 
-function createSim(): Sim {
+/** Step 6 검증이 RefineryYield 레벨 등을 바꿔 끼울 수 있게 가공 공방 훅을 받는다. */
+export function createSim(processing: { refineryYieldLevel?: () => number } = {}): Sim {
   const logger = new CaptureLogger();
   const bus = new EventBus<GameEventMap>(logger);
   const gsm = new GameStateManager(bus, logger);
@@ -130,6 +131,20 @@ function createSim(): Sim {
     console: { isHoldingItem: () => carry?.isHoldingItem ?? false, canLink: () => link?.canBegin() ?? false, onLinkRequested: () => link?.beginSortie() },
     deny: () => undefined,
     visuals: false,
+    processing: {
+      hooks: {
+        refineryYieldLevel: processing.refineryYieldLevel,
+        gameState: () => gsm.current,
+        // main.ts와 같은 근접 회수 조건: 벙커 1인칭 인간일 때만
+        collector: () => {
+          if (!human.isActive || gsm.current !== GameState.BUNKER_FPS) return null;
+          const hand = new THREE.Vector3();
+          human.eyeNode.getWorldPosition(hand);
+          hand.y -= 0.45;
+          return { feet: human.interpolatedPosition.clone(), hand };
+        },
+      },
+    },
   });
   const camera = new THREE.PerspectiveCamera(H.camera.fovDeg, 16 / 10, 0.03, 900);
   scene.add(camera);
@@ -161,7 +176,7 @@ function createSim(): Sim {
 }
 
 /** main.ts 렌더 루프와 같은 순서 (렌더만 뺀다). */
-function frame(sim: Sim, realDt = DT): void {
+export function frame(sim: Sim, realDt = DT): void {
   sim.human.setMoveInput(sim.move);
   const simDt = sim.kit.consumeFrame(realDt);
   sim.kit.beforePhysics(simDt, sim.time);
@@ -203,7 +218,7 @@ function frame(sim: Sim, realDt = DT): void {
   sim.time += simDt;
 }
 
-function run(sim: Sim, seconds: number, each?: () => boolean | void): void {
+export function run(sim: Sim, seconds: number, each?: () => boolean | void): void {
   const n = Math.round(seconds / DT);
   for (let i = 0; i < n; i++) {
     frame(sim);
@@ -212,7 +227,7 @@ function run(sim: Sim, seconds: number, each?: () => boolean | void): void {
 }
 
 /** 벙커 로컬 좌표에 인간을 세운다. */
-function standAt(sim: Sim, x: number, z: number, yawDeg: number, pitchDeg = 0): void {
+export function standAt(sim: Sim, x: number, z: number, yawDeg: number, pitchDeg = 0): void {
   const w = sim.hangar.toWorld([x, 0, z]);
   sim.rigs.activate(sim.human.stage, { position: { x: w.x, y: w.y, z: w.z }, yawRad: deg(yawDeg), pitchRad: deg(pitchDeg) });
   sim.world.step();
@@ -220,7 +235,7 @@ function standAt(sim: Sim, x: number, z: number, yawDeg: number, pitchDeg = 0): 
 }
 
 /** 인간 눈에서 월드 점을 바라보게 시선을 돌린다. */
-function lookAtWorld(sim: Sim, target: THREE.Vector3): void {
+export function lookAtWorld(sim: Sim, target: THREE.Vector3): void {
   const eye = new THREE.Vector3();
   sim.human.eyeNode.getWorldPosition(eye);
   const d = target.clone().sub(eye);
@@ -230,13 +245,13 @@ function lookAtWorld(sim: Sim, target: THREE.Vector3): void {
 }
 
 /** 드론을 외부에 순간이동 (Step 4 검증기와 같은 방식). */
-function teleportDrone(sim: Sim, x: number, z: number): void {
+export function teleportDrone(sim: Sim, x: number, z: number): void {
   sim.drone.activateRig({ position: { x, y: 0, z }, yawRad: 0, pitchRad: 0 });
   sim.drone.setMovementEnabled(sim.gsm.current === GameState.DRONE_SORTIE_FPV);
   sim.world.step();
 }
 
-function loadTestCargo(sim: Sim, slag: number): void {
+export function loadTestCargo(sim: Sim, slag: number): void {
   sim.cargo.tryAddRaw(RawMaterialType.VolcanicSlag, slag, 1);
   sim.cargo.tryAddPart('Legs');
   sim.parts.transition('Legs', PartLifecycleState.InDroneCargo);
@@ -244,7 +259,7 @@ function loadTestCargo(sim: Sim, slag: number): void {
 }
 
 /** 콘솔 앞에 서서 E로 출격, 동기화가 끝날 때까지 돌린다. */
-function sortieFromConsole(sim: Sim): void {
+export function sortieFromConsole(sim: Sim): void {
   sim.rigs.activate(sim.human.stage, sim.hangar.console.standingPose());
   sim.world.step();
   run(sim, 0.1);
@@ -323,7 +338,7 @@ function testHangarScale(): TestResult {
     })(), hangarConfig.hangarDimensions.ceilingHeightMeters, 0.01);
     t.check('천장 크레인 레일 > 타이탄 도크 > 캣워크 > 눈높이', hangarConfig.hangarDimensions.craneRailHeightMeters > td.heightMeters && td.heightMeters > catY && catY > H.eyeHeightMeters);
     t.check('격납고 내부는 칸막이 없는 한 공간 (중앙 → 좌우 캣워크 기둥·앞 방폭문까지 막힘 없음)', (() => {
-      const o = sim.hangar.toWorld([0, 1.2, -6]);
+      const o = sim.hangar.toWorld([0, 1.2, -3]); // Step 6: z −6.5에 용광로가 서므로 설비 사이(z −3)에서 쏜다
       const dirs: Array<[number, number, number]> = [[1, 0, 0], [-1, 0, 0], [0, 0, -1]];
       return dirs.every(([x, y, z]) => {
         const hit = sim.world.castRay(new RAPIER.Ray(o, { x, y, z }), 40, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, QUERY_HUMAN_SIGHT);

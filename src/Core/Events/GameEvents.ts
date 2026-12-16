@@ -1,4 +1,5 @@
 import type { GameState } from '../StateMachine/GameState.ts';
+import type { ProcessingCycleState } from '../Contracts/IProcessingStation.ts';
 import type {
   ExosuitPartId,
   PartLifecycleState,
@@ -157,6 +158,60 @@ export interface RecoveryBinSpawnedEvent {
   readonly parts: readonly ExosuitPartId[];
 }
 
+/** Step 6 추가: 가공 설비 상태·대기 원석·완성품 수가 바뀜 (설비 표면 LED 표시기·검증용). */
+export interface ProcessingStationChangedEvent {
+  readonly stationId: string;
+  readonly state: ProcessingCycleState;
+  readonly queuedInputCount: number;
+  readonly readyOutputCount: number;
+}
+
+/** Step 6 추가: 호퍼에 원석이 들어감 (바구니 투입 연출 0.45초 뒤 또는 컨베이어 자동 유입). */
+export interface HopperDepositedEvent {
+  readonly stationId: string;
+  readonly material: RawMaterialType;
+  readonly amount: number;
+  readonly queuedInputCount: number;
+  readonly source: 'crate' | 'conveyor' | 'debug';
+}
+
+/** Step 6 추가: 호퍼가 맞지 않는 물체를 거부함 (투입구 테두리 #FF4D1A 점멸). */
+export interface HopperRejectedEvent {
+  readonly stationId: string;
+  readonly material: RawMaterialType | null;
+  readonly reason: string;
+}
+
+/** Step 6 추가: 배치 1회 정련 완료 (원본 수식 + 소수 버퍼). */
+export interface ProcessingBatchCompletedEvent {
+  readonly stationId: string;
+  readonly mode: 'immediate' | 'background';
+  readonly outputMultiplier: number;
+  readonly exactOutput: number;
+  readonly wholeItems: number;
+  readonly fractionalOutputRemainder: number;
+  readonly readyOutputCount: number;
+  /** 완료 순간의 게임 상태 (출격 중 백그라운드 정련 확인용). */
+  readonly gameState: GameState | null;
+}
+
+/** Step 6 추가: 배출 트레이 완성품 회수. */
+export interface ProcessingOutputCollectedEvent {
+  readonly stationId: string;
+  readonly currency: ProcessedCurrencyType;
+  readonly amount: number;
+  readonly newTotal: number;
+  readonly via: 'press' | 'proximity' | 'debug';
+}
+
+/** Step 6 추가: 열에너지 추출기 압축 임계 → 구리 배선 펄스 + 천장 작업등 서지. */
+export interface WorkshopPowerSurgeEvent {
+  readonly stationId: string;
+  readonly lightMultiplier: number;
+  readonly pulseTravelSec: number;
+  readonly lightSurgeSec: number;
+}
+
 /** 이벤트 이름 → 페이로드 타입. 새 이벤트는 여기에 한 줄 추가하면 강타입으로 쓸 수 있다. */
 export interface GameEventMap {
   GameStateChanged: GameStateChangedEvent;
@@ -181,6 +236,12 @@ export interface GameEventMap {
   BunkerNotice: BunkerNoticeEvent;
   ConsoleLinkPhase: ConsoleLinkPhaseEvent;
   RecoveryBinSpawned: RecoveryBinSpawnedEvent;
+  ProcessingStationChanged: ProcessingStationChangedEvent;
+  HopperDeposited: HopperDepositedEvent;
+  HopperRejected: HopperRejectedEvent;
+  ProcessingBatchCompleted: ProcessingBatchCompletedEvent;
+  ProcessingOutputCollected: ProcessingOutputCollectedEvent;
+  WorkshopPowerSurge: WorkshopPowerSurgeEvent;
 }
 
 export type GameEventKey = keyof GameEventMap;

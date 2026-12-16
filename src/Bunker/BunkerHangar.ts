@@ -5,6 +5,7 @@
  *  1. 입구 벽: 드론 회수 해치·승강 챔버, 물리 회수함, 원격 관제 콘솔, 강화 단말기 프레임, 2층 에어락(잠김), 초대형 방폭문(잠김)
  *  2. 중앙: 엑소슈트 조립 도크 + 비어 있는 7.5m 타이탄 도크, 2층 캣워크·벽면 계단, 천장 갠트리 크레인
  *  3. 우측 공방: 설비 받침대 3 + 구리 배선 + 자석 컨베이어 소켓 3
+ *     + Step 6 2차 가공 설비 3종(ProcessingWorkshop: 용광로·열추출기·화학 정제기, 백그라운드 정련은 hangar.update에서 매 프레임)
  *  4. 좌측 공방: 파츠 복원대 베이스 + 작업 스포트라이트
  * 모든 구조물은 절차적 PBR 메시 + Rapier 고정 콜라이더. visuals=false면 물리만 만든다 (Node 검증기).
  */
@@ -15,6 +16,8 @@ import type { IInteractable } from '../Core/Contracts/IInteractable.ts';
 import type { GameEventBus } from '../Core/Events/EventBus.ts';
 import { evaluateDampingAlpha } from '../Core/Formulas/Damping.ts';
 import type { BunkerHangarConfig } from '../Data/Configs/BunkerHangarConfig.ts';
+import { loadProcessingStationsConfig } from '../Data/Configs/ProcessingStationsConfig.ts';
+import type { ProcessingStationsConfig } from '../Data/Configs/ProcessingStationsConfig.ts';
 import type { ExosuitPartsConfig } from '../Data/Configs/ExosuitPartsConfig.ts';
 import type { BunkerInventory } from '../Data/Models/BunkerInventory.ts';
 import type { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
@@ -29,6 +32,8 @@ import type { HangarStructure } from './Hangar/HangarStructure.ts';
 import { buildHangarWorkshops } from './Hangar/HangarWorkshops.ts';
 import type { HangarWorkshops } from './Hangar/HangarWorkshops.ts';
 import { InteractionRegistry } from './Interaction/InteractionRegistry.ts';
+import { ProcessingWorkshop } from './Processing/ProcessingWorkshop.ts';
+import type { WorkshopHooks } from './Processing/ProcessingWorkshop.ts';
 import { BunkerRecoveryBin } from './Recovery/BunkerRecoveryBin.ts';
 
 export interface BunkerHangarOptions {
@@ -48,6 +53,8 @@ export interface BunkerHangarOptions {
   };
   readonly deny: () => void;
   readonly visuals?: boolean;
+  /** Step 6 가공 공방 설정·외부 연결 (없으면 기본 설정 + RefineryYield Lv.1). */
+  readonly processing?: { readonly config?: ProcessingStationsConfig; readonly hooks?: WorkshopHooks };
 }
 
 export interface BunkerHangar {
@@ -58,10 +65,13 @@ export interface BunkerHangar {
   readonly docks: HangarDocks;
   readonly workshops: HangarWorkshops;
   readonly bin: BunkerRecoveryBin;
+  readonly processing: ProcessingWorkshop;
   readonly console: DroneControlConsole;
   readonly colliders: readonly RAPIER.Collider[];
   /** 0 = 외부 조명, 1 = 벙커 실내 조명 (댐핑된 현재값). */
   readonly lightingBlend: number;
+  /** Step 6: 천장 작업등 서지 배율 (평소 1, 열추출기 압축 임계 뒤 0.5초 1.45). */
+  readonly workLightSurge: number;
   /** 로컬(벙커 원점 기준) → 월드. */
   toWorld(local: readonly [number, number, number], out?: THREE.Vector3): THREE.Vector3;
   /** 월드 점이 격납고 실내(벽 안쪽, 바닥~천장)인가. */
@@ -91,7 +101,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
     origin,
     root,
     colliders,
-    registerInteractable: (collider: RAPIER.Collider, target: IInteractable, receiver?: ICarryReceiver) => registry.registerFixture(collider.handle, target, receiver ?? null),
+    registerInteractable: (collider: RAPIER.Collider, target: IInteractable, receiver?: ICarryReceiver, id?: string) => registry.registerFixture(collider.handle, target, receiver ?? null, id),
   };
 
   const structure = buildHangarStructure(ctx, o.bus);
@@ -99,6 +109,18 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   const workshops = buildHangarWorkshops(ctx, { bus: o.bus, parts: o.parts, depositToBin: (type, amount) => o.inventory.depositToBin(type, amount) });
   const propContext: CarryPropContext = { rapier: o.rapier, world: o.world, items: cfg.items, worldParent: o.propParent, visuals };
   const bin = new BunkerRecoveryBin({ ctx, bus: o.bus, inventory: o.inventory, parts: o.parts, partsConfig: o.partsConfig, registry, propContext });
+  // Step 6: 우측 공방 받침대 위 2차 가공 설비 3종 (회수함 바구니 → 호퍼, 바닥 자석 소켓 → 설비 대기열)
+  const processingHooks = o.processing?.hooks ?? {};
+  const processing = new ProcessingWorkshop({
+    ctx,
+    bus: o.bus,
+    config: o.processing?.config ?? loadProcessingStationsConfig(),
+    currencyInventory: o.inventory,
+    sockets: workshops.sockets,
+    releaseCrate: (crate) => bin.releaseCrateForProcessing(crate),
+    deny: o.deny,
+    hooks: { ...processingHooks, isHoldingItem: processingHooks.isHoldingItem ?? o.console.isHoldingItem },
+  });
   // 모니터 프리뷰: 외부 해치 착륙 패드 위 드론 눈높이에서 화산 쪽(−z)을 본다
   const consoleUnit = new DroneControlConsole({
     ctx,
@@ -115,6 +137,8 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   const halfW = d.widthMeters / 2;
   const halfL = d.lengthMeters / 2;
   let blend = 1;
+  let workLightSurge = 1;
+  const coldLedBase = ctx.materials.coldLed.emissiveIntensity;
   let hemi: THREE.HemisphereLight | null = null;
   let sunLight: THREE.DirectionalLight | null = null;
   let envScene: THREE.Scene | null = null;
@@ -127,10 +151,14 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
     docks,
     workshops,
     bin,
+    processing,
     console: consoleUnit,
     colliders,
     get lightingBlend() {
       return blend;
+    },
+    get workLightSurge() {
+      return workLightSurge;
     },
     toWorld: (local, out = new THREE.Vector3()) => out.set(local[0] + origin.x, local[1] + origin.y, local[2] + origin.z),
     containsWorldPoint: (p) => {
@@ -150,8 +178,13 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       if (hemi) hemi.intensity = L.exteriorHemisphereIntensity + (L.bunkerHemisphereIntensity - L.exteriorHemisphereIntensity) * blend;
       if (sunLight) sunLight.intensity = L.exteriorSunIntensity + (L.bunkerSunIntensity - L.exteriorSunIntensity) * blend;
       if (envScene) envScene.environmentIntensity = L.exteriorEnvironmentIntensity + (L.bunkerEnvironmentIntensity - L.exteriorEnvironmentIntensity) * blend;
-      // 실내 작업등은 실내 시점일 때만 켠다 (외부 출격 중에는 렌더 비용 절약)
-      for (const light of structure.workLights) light.intensity = L.workLightIntensity * blend;
+      // Step 6: 가공 설비는 사람이 어디 있든(드론 출격 중에도) 매 프레임 정련을 진행한다
+      processing.update(dt, timeSec);
+      // 실내 작업등은 실내 시점일 때만 켠다 (외부 출격 중에는 렌더 비용 절약). 열추출기 압축 임계 때 1.45배 서지
+      const surge = processing.lightSurgeMultiplier;
+      for (const light of structure.workLights) light.intensity = L.workLightIntensity * blend * surge;
+      ctx.materials.coldLed.emissiveIntensity = coldLedBase * surge;
+      workLightSurge = surge;
       if (workshops.benchSpot) workshops.benchSpot.intensity = L.benchSpotIntensity * blend;
     },
     bindGlobalLights: (h, s, sc) => {

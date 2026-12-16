@@ -215,6 +215,19 @@ export class BunkerRecoveryBin {
     return { crates: spawnedCrates, parts: spawnedParts };
   }
 
+  /**
+   * Step 6: 바구니를 가공 설비 호퍼에 쏟는다 → 회수함 재고에서 그 수량을 빼고 상호작용 등록을 푼다.
+   * 바구니 메시는 투입 연출(0.45초)에 쓰이고 호퍼가 끝에 dispose한다. 불변식(바구니 합 == 재고)은 그대로 유지된다.
+   */
+  releaseCrateForProcessing(crate: RawMaterialCrate): number {
+    if (crate.isDisposed || crate.units <= 0) return 0;
+    const units = crate.units;
+    const taken = this.o.inventory.takeFromBin(crate.material, units);
+    if (taken > 0) crate.consume(taken);
+    this.o.registry.unregister(crate.colliderHandle);
+    return taken;
+  }
+
   /** 매 렌더 프레임: 바닥에 있는 물체 시각 동기화. */
   syncVisuals(): void {
     for (const c of this.crates) c.syncVisual();

@@ -22,7 +22,7 @@ export class ConveyorSocketFlange implements IAttachableConveyorSocket {
   readonly socketId: string;
   private feedId: string | null = null;
   private automationUnlocked = false;
-  private readonly deposit: (type: RawMaterialType, amount: number) => void;
+  private deposit: (type: RawMaterialType, amount: number) => void;
   private readonly statusMaterial: THREE.MeshStandardMaterial | null;
 
   constructor(socketId: string, deposit: (type: RawMaterialType, amount: number) => void, statusMaterial: THREE.MeshStandardMaterial | null) {
@@ -38,6 +38,15 @@ export class ConveyorSocketFlange implements IAttachableConveyorSocket {
 
   get connectedFeedId(): string | null {
     return this.feedId;
+  }
+
+  /** Step 6: 공급선 원석이 회수함 대신 받침대 위 가공 설비 대기열로 들어가게 다시 잇는다. */
+  bindDeposit(deposit: (type: RawMaterialType, amount: number) => void): void {
+    this.deposit = deposit;
+  }
+
+  get automationUnlockedState(): boolean {
+    return this.automationUnlocked;
   }
 
   /** 2단계(엑소슈트 이후) 자동화 해금 시 호출된다. 1단계에서는 false로 남아 연결을 거부한다. */
