@@ -87,7 +87,9 @@ const SKY = '#B4AFA6';
 
 async function boot(): Promise<void> {
   await RAPIER.init();
-  await runVerifiers();
+  if (new URLSearchParams(window.location.search).get('verify') === '1') {
+    await runVerifiers();
+  }
 
   // ── 코어 ──
   const bus = new EventBus<GameEventMap>();
