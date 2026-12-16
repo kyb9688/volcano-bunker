@@ -51,6 +51,12 @@ import { runStep5Verification } from './Debug/Step5BunkerVerifier.ts';
 import { Step6WorkshopHarness } from './Debug/Step6WorkshopHarness.ts';
 import { runStep6Verification } from './Debug/Step6WorkshopVerifier.ts';
 import { loadProcessingStationsConfig } from './Data/Configs/ProcessingStationsConfig.ts';
+import { loadPartRestorationConfig } from './Data/Configs/PartRestorationConfig.ts';
+import { RestorationAndDockAudio } from './Audio/RestorationAndDockAudio.ts';
+import { RestorationViewHud } from './Bunker/Restoration/RestorationViewHud.ts';
+import { Step7RestorationHarness } from './Debug/Step7RestorationHarness.ts';
+import { runStep7Verification } from './Debug/Step7RestorationVerifier.ts';
+import { GAME_STATE_POLICIES } from './Core/StateMachine/GameState.ts';
 import { STEP3_NODE_PLACEMENTS } from './Debug/Step3NodeField.ts';
 import { BUNKER_HATCH_POSITION, DRONE_SPAWN, buildTestRangePhysics } from './Debug/Step2TestRange.ts';
 import { buildTestRangeVisuals } from './Debug/Step2TestRangeVisuals.ts';
@@ -157,6 +163,9 @@ async function boot(): Promise<void> {
   let bunkerAudio: BunkerHangarAudio | null = null;
   let workshopAudio: WorkshopProcessingAudio | null = null;
   const processingConfig = hangarConfig ? loadProcessingStationsConfig() : null;
+  // Step 7: 파츠 복원대·조립 도크
+  let restorationAudio: RestorationAndDockAudio | null = null;
+  const restorationConfig = hangarConfig ? loadPartRestorationConfig() : null;
   const collectorFeet = new THREE.Vector3();
   const collectorHand = new THREE.Vector3();
   let link: ConsoleLinkTransitionController | null = null;
@@ -184,6 +193,18 @@ async function boot(): Promise<void> {
           onLinkRequested: () => link?.beginSortie(),
         },
         deny: () => bunkerAudio?.playDeny(),
+        // Step 7: 복원대(상태 머신 PART_RESTORATION_VIEW·카메라 포커스·양손 회수) + 조립 도크(반경 판정·정비 암 오디오)
+        restoration: {
+          config: restorationConfig ?? undefined,
+          hooks: {
+            gsm,
+            camera: () => camera,
+            humanEye: () => human?.getCameraAnchor().node ?? null,
+            carry: () => carry,
+            audio: () => restorationAudio,
+            playerPosition: () => (human?.isActive ? human.interpolatedPosition : null),
+          },
+        },
         // Step 6: 2차 가공 공방 — RefineryYield 레벨, 오디오, 근접 회수(벙커 1인칭일 때만), 드론 출격 중 상태 기록
         processing: {
           config: processingConfig ?? undefined,
@@ -220,6 +241,7 @@ async function boot(): Promise<void> {
     if (!chiselAudio && audioRouter.inputNode) chiselAudio = new Stage1ChiselAudio(ctx, audioRouter.inputNode, chiselConfig.audio);
     if (!bunkerAudio && hangarConfig && audioRouter.inputNode) bunkerAudio = new BunkerHangarAudio(ctx, audioRouter.inputNode, hangarConfig.audio);
     if (!workshopAudio && processingConfig && audioRouter.inputNode) workshopAudio = new WorkshopProcessingAudio(ctx, audioRouter.inputNode, processingConfig.audio);
+    if (!restorationAudio && restorationConfig && audioRouter.inputNode) restorationAudio = new RestorationAndDockAudio(ctx, audioRouter.inputNode, restorationConfig.audio);
   };
   const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
   drone.cameraRig.punchRecoveryLambda = chiselConfig.impactFeel.cameraPunchRecoveryLambda;
@@ -307,6 +329,8 @@ async function boot(): Promise<void> {
     });
     bunkerHud = new BunkerHud(app, bus, gsm.current, inventory.currencySnapshot());
   }
+  const restorationHud = hangar ? new RestorationViewHud(app, bus, gsm.current) : null;
+  const restorationView = () => gsm.current === GameState.PART_RESTORATION_VIEW && hangar !== null;
   const humanControl = () => (human?.isActive ?? false) && gsm.current === GameState.BUNKER_FPS;
 
   // ── 입력 ──
@@ -348,7 +372,24 @@ async function boot(): Promise<void> {
       if (e.code === 'KeyQ') expedition.director.scan(drone.interpolatedPosition);
       if (e.code === 'KeyC') expedition.director.useCoolant();
     },
-    onPointerLockChange: (locked) => harness?.setPointerLocked(locked),
+    // 시작 안내(클릭해서 잠금)는 잠금이 필요한 상태에서만: 정밀 복원 시점은 자유 커서가 정상이다
+    onPointerLockChange: (locked) => harness?.setPointerLocked(locked || !GAME_STATE_POLICIES[gsm.current].cursorLocked),
+    // Step 7: 자유 커서 — 좌클릭 드래그 = 열선 박리·집게/스위치 클릭, 우클릭 드래그 = 턴테이블 회전
+    onCursorDown: (x, y, button) => {
+      unlockAudio();
+      if (restorationView()) hangar!.bench.pointerDown(x, y, button);
+    },
+    onCursorMove: (x, y, movementX) => {
+      if (restorationView()) hangar!.bench.pointerMove(x, y, movementX);
+    },
+    onCursorUp: (button) => hangar?.bench.pointerUp(button),
+  });
+  // 상태 전이 훅: 정밀 복원 시점에 들어가면 포인터 잠금을 풀고, 벙커 1인칭으로 돌아오면 다시 잠근다
+  bus.subscribe('GameStateChanged', (e) => {
+    const policy = GAME_STATE_POLICIES[e.current];
+    if (!policy.cursorLocked) input?.releaseLock();
+    else if (e.previous === GameState.PART_RESTORATION_VIEW) input?.requestLock();
+    harness?.setPointerLocked((input?.isLocked ?? false) || !policy.cursorLocked);
   });
   // 브라우저 자동재생 규칙: 사용자 입력(키·클릭) 뒤에만 AudioContext를 만든다
   window.addEventListener('keydown', unlockAudio, { once: true });
@@ -389,6 +430,10 @@ async function boot(): Promise<void> {
     step5 && hangar && human && carry && processingConfig && bunkerHud
       ? new Step6WorkshopHarness({ bus, gsm, hangar, carry, human, bunker: step5, upgrades, inventory, bunkerHud, config: processingConfig, audio: () => workshopAudio })
       : null;
+  const step7 =
+    step5 && hangar && human && carry && restorationConfig && bunkerHud && restorationHud
+      ? new Step7RestorationHarness({ bus, gsm, hangar, carry, human, bunker: step5, parts, partsConfig, hud: restorationHud, config: restorationConfig, audio: () => restorationAudio, camera })
+      : null;
   renderer.domElement.addEventListener('pointerdown', unlockAudio, { once: true });
   if (human && hangar && hangarConfig) {
     // Step 5: 벙커 격납고 시작 위치에 1.8m 인간으로 선다 (드론은 콘솔 링크 때 활성화)
@@ -427,6 +472,8 @@ async function boot(): Promise<void> {
     harvestHarness?.recordFrame(dt, simDt);
 
     drone.setMoveInput(harness?.scriptedMove ?? keyboardMove);
+    // Step 7: 정밀 복원 시점의 A·D = 턴테이블 회전 (이동은 상태 정책이 잠근다)
+    hangar?.bench.setRotateAxis(restorationView() ? (step7?.scriptedRotate ?? keyboardMove.right) : 0);
     human?.setMoveInput(step5?.scriptedMove ?? { ...keyboardMove, sprint: input!.isKeyDown('ShiftLeft') || input!.isKeyDown('ShiftRight') });
     harvest.beforePhysics(simDt, simElapsed);
     accumulator += simDt;
@@ -448,8 +495,9 @@ async function boot(): Promise<void> {
     carry?.update(dt);
     hangar?.update(dt, elapsed, human?.isActive ?? false);
 
-    // 시점 감독: 전환 덮어쓰기 자세가 있으면 그것, 아니면 활성 기체의 눈 앵커
-    const override = link?.cameraOverride;
+    // 시점 감독: 복원대 포커스 → 콘솔 전환 덮어쓰기 → 활성 기체의 눈 앵커
+    const benchOverride = hangar?.bench.cameraOverride;
+    const override = benchOverride?.active ? benchOverride : link?.cameraOverride;
     let targetFov = camera.fov;
     if (override?.active) {
       camera.position.copy(override.position);
@@ -484,6 +532,7 @@ async function boot(): Promise<void> {
     bunkerHud?.update(dt);
     step5?.update(dt);
     step6?.update();
+    restorationHud?.update(dt);
 
     const eye = drone.getCameraAnchor().node;
     eye.updateWorldMatrix(true, false);
@@ -506,7 +555,7 @@ async function boot(): Promise<void> {
   });
 }
 
-/** Step 1~6 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
+/** Step 1~7 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
 async function runVerifiers(): Promise<void> {
   const step1 = runStep1Verification(console);
   const step2 = await runStep2Verification(console);
@@ -514,7 +563,8 @@ async function runVerifiers(): Promise<void> {
   const step4 = await runStep4Verification(console);
   const step5 = await runStep5Verification(console);
   const step6 = await runStep6Verification(console);
-  for (const report of [step1, step2, step3, step4, step5, step6]) if (!report.pass) showVerifierOverlay(report);
+  const step7 = await runStep7Verification(console);
+  for (const report of [step1, step2, step3, step4, step5, step6, step7]) if (!report.pass) showVerifierOverlay(report);
 }
 
 void boot();

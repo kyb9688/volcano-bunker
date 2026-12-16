@@ -16,6 +16,8 @@ export const CollisionLayer = {
   CarryProp: 1 << 6,
   /** Step 5: 시선 상호작용 대상 표시 비트 (콘솔·레버·운반 물체·받침대). 충돌이 아니라 질의용이다. */
   Interactable: 1 << 7,
+  /** Step 7: 파츠 복원대에서 떨어져 나간 화산 껍질 청크 (작업대 트레이 위로 튀어 구르는 동적 강체). */
+  CrustChunk: 1 << 8,
 } as const;
 
 export type CollisionLayer = (typeof CollisionLayer)[keyof typeof CollisionLayer];
@@ -40,7 +42,7 @@ export function groupsInteract(a: number, b: number): boolean {
 const L = CollisionLayer;
 
 /** 지면·벙커·단차 등 정적 지형. */
-export const GROUPS_WORLD = interactionGroups(L.World, L.Drone | L.BreakableNode | L.Shard | L.Human | L.CarryProp);
+export const GROUPS_WORLD = interactionGroups(L.World, L.Drone | L.BreakableNode | L.Shard | L.Human | L.CarryProp | L.CrustChunk);
 /** 드론 캡슐: 지형·파괴 노드와만 부딪힌다 (파편 통과). */
 export const GROUPS_DRONE = interactionGroups(L.Drone, L.World | L.BreakableNode | L.Trigger);
 /** 센서 트리거 (귀환 해치): 드론과만 교차. 지면·조준 질의(QUERY_*)에는 잡히지 않는다. */
@@ -52,7 +54,14 @@ export const GROUPS_SHARD = interactionGroups(L.Shard, L.World | L.BreakableNode
 /** Step 5: 벙커 인간 캡슐 — 구조물과 운반 물체에 막힌다 (드론·센서와는 무관). */
 export const GROUPS_HUMAN = interactionGroups(L.Human, L.World | L.CarryProp);
 /** Step 5: 상호작용 가능한 고정 설비 (콘솔·레버·복원대): 벽처럼 막고 시선 질의에도 잡힌다. */
-export const GROUPS_INTERACTABLE_FIXTURE = interactionGroups(L.World | L.Interactable, L.Drone | L.BreakableNode | L.Shard | L.Human | L.CarryProp);
+export const GROUPS_INTERACTABLE_FIXTURE = interactionGroups(L.World | L.Interactable, L.Drone | L.BreakableNode | L.Shard | L.Human | L.CarryProp | L.CrustChunk);
+/**
+ * Step 7: 시선 질의에만 잡히는 표시용 상호작용 영역 (도크 홀로그램 슬롯). 아무것과도 부딪히지 않는다:
+ * 소속은 Interactable뿐이라 인간·운반 물체·껍질 청크 필터에 없고, 필터의 Human 비트는 질의(소속 0xffff) 통과용이다.
+ */
+export const GROUPS_SIGHT_ONLY = interactionGroups(L.Interactable, L.Human);
+/** Step 7: 박리된 화산 껍질 청크 — 작업대(구조물·설비)와 다른 청크하고만 부딪힌다 (사람 길을 막지 않는다). */
+export const GROUPS_CRUST_CHUNK = interactionGroups(L.CrustChunk, L.World | L.CrustChunk);
 /** Step 5: 운반 물체 (동적 강체): 구조물·다른 운반 물체·인간과 부딪히고 시선 질의에 잡힌다. */
 export const GROUPS_CARRY_PROP = interactionGroups(L.CarryProp | L.Interactable, L.World | L.CarryProp | L.Human);
 /** Step 5: 인간 시선 질의 — 벽에 가린 대상은 못 잡도록 구조물과 상호작용 대상을 함께 맞힌다. */

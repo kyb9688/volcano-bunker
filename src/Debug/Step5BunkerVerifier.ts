@@ -10,6 +10,7 @@
  *  + 설정 교차 검증 (명세 수치·입구 접합·계단 단차)
  */
 import * as THREE from 'three';
+import type { PartRestorationConfig } from '../Data/Configs/PartRestorationConfig.ts';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { buildBunkerHangar } from '../Bunker/BunkerHangar.ts';
 import type { BunkerHangar } from '../Bunker/BunkerHangar.ts';
@@ -92,7 +93,7 @@ export interface Sim {
 let cachedLayout: ReturnType<typeof buildExteriorLayout> | null = null;
 
 /** Step 6 검증이 RefineryYield 레벨 등을 바꿔 끼울 수 있게 가공 공방 훅을 받는다. */
-export function createSim(processing: { refineryYieldLevel?: () => number } = {}): Sim {
+export function createSim(processing: { refineryYieldLevel?: () => number } = {}, restoration: { config?: PartRestorationConfig } = {}): Sim {
   const logger = new CaptureLogger();
   const bus = new EventBus<GameEventMap>(logger);
   const gsm = new GameStateManager(bus, logger);
@@ -126,8 +127,21 @@ export function createSim(processing: { refineryYieldLevel?: () => number } = {}
     effectAt: (id) => effectAt(id), visuals: false,
     handoffToBunker: (kind) => link?.handoffToBunker(kind),
   });
+  const camera = new THREE.PerspectiveCamera(H.camera.fovDeg, 16 / 10, 0.03, 900);
+  scene.add(camera);
   const hangar = buildBunkerHangar({
     rapier: RAPIER, world, bus, config: hangarConfig, parts, partsConfig, inventory, propParent: scene,
+    // Step 7: main.ts와 같은 복원대·도크 연결 (상태 머신·카메라·1.8m 눈·손·사람 위치)
+    restoration: {
+      config: restoration.config,
+      hooks: {
+        gsm,
+        camera: () => camera,
+        humanEye: () => human.eyeNode,
+        carry: () => carry,
+        playerPosition: () => (human.isActive ? human.interpolatedPosition : null),
+      },
+    },
     console: { isHoldingItem: () => carry?.isHoldingItem ?? false, canLink: () => link?.canBegin() ?? false, onLinkRequested: () => link?.beginSortie() },
     deny: () => undefined,
     visuals: false,
@@ -146,8 +160,6 @@ export function createSim(processing: { refineryYieldLevel?: () => number } = {}
       },
     },
   });
-  const camera = new THREE.PerspectiveCamera(H.camera.fovDeg, 16 / 10, 0.03, 900);
-  scene.add(camera);
   const anchorParent = new THREE.Object3D();
   carry = new CarrySlotController({ rapier: RAPIER, world, bus, config: H, holder: human, anchorParent, camera });
   const interaction = new BunkerInteractionController({ rapier: RAPIER, world, bus, gsm, config: H, registry: hangar.registry, carry, sight: human });
@@ -197,8 +209,9 @@ export function frame(sim: Sim, realDt = DT): void {
   sim.interaction.update(realDt);
   sim.carry.update(realDt);
   sim.hangar.update(realDt, sim.time, sim.human.isActive);
-  // 시점 감독 (main.ts와 동일)
-  const ov = sim.link.cameraOverride;
+  // 시점 감독 (main.ts와 동일: 복원대 포커스 → 콘솔 전환 → 활성 기체 눈)
+  const bench = sim.hangar.bench.cameraOverride;
+  const ov = bench.active ? bench : sim.link.cameraOverride;
   if (ov.active) {
     sim.camera.position.copy(ov.position);
     sim.camera.quaternion.copy(ov.quaternion);

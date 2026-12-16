@@ -130,8 +130,18 @@ export class CarrySlotController {
       return false;
     }
     this.held = null;
+    // Step 7: 받는 설비가 손에 보이던 자리에서부터 물체를 옮겨 갈 수 있게 시각 메시를 같은 화면 위치의 월드로 넘긴다
+    const savedPos = item.visual.position.clone();
+    const savedQuat = item.visual.quaternion.clone();
+    const savedScale = item.visual.scale.clone();
+    item.detachVisualToWorld(this.o.camera);
     if (!receiver.receive(item)) {
       // 받기 실패: 손에 그대로 둔다
+      item.visual.removeFromParent();
+      this.o.anchorParent.add(item.visual);
+      item.visual.position.copy(savedPos);
+      item.visual.quaternion.copy(savedQuat);
+      item.visual.scale.copy(savedScale);
       this.held = item;
       this.deny('설비가 물체를 받지 못했습니다');
       return false;
@@ -239,6 +249,8 @@ export class CarrySlotController {
       itemId: item?.itemId ?? null,
       carryKind: item?.carryKind ?? null,
       label: item ? `${item.displayName}${item.payload.kind === 'RawMaterialCrate' ? ` ×${item.payload.units}` : ''}` : null,
+      partId: item?.payload.kind === 'CarryablePart' ? item.payload.partId : null,
+      partState: item?.payload.kind === 'CarryablePart' ? item.payload.partState : null,
     });
   }
 }

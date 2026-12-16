@@ -3,6 +3,7 @@
  * - 바닥에 있을 때: 동역학(dynamic) 강체로 쌓이고 굴러 떨어진다 (CCD 켬, CarryProp 충돌 그룹).
  * - 손에 들렸을 때: 강체를 끄고(setEnabled false) 시각 메시는 운반 슬롯이 1인칭 앵커로 옮긴다.
  * - 설비에 고정될 때(바이스·도크): 고정(fixed) 강체로 바꾸고 다시 집을 수 없게 잠근다.
+ * - Step 7: 설비가 직접 붙잡을 때(holdInFixture): 강체를 끄고 잠근다 — 시각 메시는 설비(복원대 턴테이블·도크 슬롯)가 움직인다.
  * 내려놓는 위치(position)는 물체 바닥 중심 기준이다.
  */
 import * as THREE from 'three';
@@ -125,9 +126,44 @@ export abstract class CarryProp implements ICarryableItem {
     this.syncVisual();
   }
 
+  /** Step 7: 설비(복원대·도크)가 물체를 직접 붙잡는다 — 강체를 끄고 다시 집을 수 없게 잠근다. 시각 메시는 설비가 다룬다. */
+  holdInFixture(): void {
+    this.carried = false;
+    this.locked = true;
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, false);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    this.body.setEnabled(false);
+    this.setHighlight(false);
+  }
+
+  /** Step 7: 설비가 놓아준다 — 다시 손으로 집을 수 있다 (강체는 집을 때 계속 꺼져 있다). */
+  releaseFromFixture(): void {
+    this.locked = false;
+  }
+
+  /** 설비가 붙잡은 동안 강체를 끈 채 시각 메시를 직접 움직이는가. */
+  get heldByFixture(): boolean {
+    return this.locked && !this.body.isEnabled();
+  }
+
+  /**
+   * Step 7: 손 앵커(카메라 기준 좌표)에 붙은 시각 메시를 화면에 보이던 자리 그대로 월드 부모로 옮긴다.
+   * 앵커 부모(뷰모델 카메라)는 원점에 메인 카메라와 같은 방향으로 있으므로, 월드 = 메인 카메라 월드 행렬 × 앵커 로컬 행렬.
+   */
+  detachVisualToWorld(camera: THREE.Camera): void {
+    this.visual.updateMatrix();
+    camera.updateMatrixWorld();
+    const world = camera.matrixWorld.clone().multiply(this.visual.matrix);
+    this.visual.removeFromParent();
+    this.ctx.worldParent.add(this.visual);
+    this.ctx.worldParent.updateMatrixWorld();
+    const local = this.ctx.worldParent.matrixWorld.clone().invert().multiply(world);
+    local.decompose(this.visual.position, this.visual.quaternion, this.visual.scale);
+  }
+
   /** 바닥에 있을 때 매 프레임: 강체 위치·회전을 시각 메시에 복사한다. */
   syncVisual(): void {
-    if (this.carried || this.disposed) return;
+    if (this.carried || this.disposed || this.heldByFixture) return;
     const t = this.body.translation();
     const r = this.body.rotation();
     this.visual.position.set(t.x, t.y, t.z);

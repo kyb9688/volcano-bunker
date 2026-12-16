@@ -138,6 +138,9 @@ export interface CarrySlotChangedEvent {
   readonly itemId: string | null;
   readonly carryKind: 'RawMaterialCrate' | 'CarryablePart' | null;
   readonly label: string | null;
+  /** Step 7 추가: 손에 든 것이 파츠면 그 파츠 id와 상태 (도크 홀로그램 슬롯 표시용). */
+  readonly partId?: ExosuitPartId | null;
+  readonly partState?: PartLifecycleState | null;
 }
 
 /** Step 5 추가: 다이제틱 안내 한 줄 (팝업 아님). */
@@ -212,6 +215,46 @@ export interface WorkshopPowerSurgeEvent {
   readonly lightSurgeSec: number;
 }
 
+/** Step 7 추가: 파츠 복원대 단계. */
+export type RestorationBenchState = 'EMPTY' | 'CLAMPED' | 'STRIPPING' | 'POWER_TEST' | 'COMPLETE_AND_PICKUP';
+
+/** Step 7 추가: 파츠 복원대 상태·껍질 제거율이 바뀜 (작업대 표시기·복원 시점 상단 안내 한 줄). */
+export interface RestorationBenchChangedEvent {
+  readonly state: RestorationBenchState;
+  readonly partId: ExosuitPartId | null;
+  readonly removedChunks: number;
+  readonly totalChunks: number;
+  readonly strippedRatio: number;
+  /** POWER_TEST 세부 단계: 집게 대기 → 스위치 대기 → 가동 중. */
+  readonly powerStep: 'none' | 'awaitClamp' | 'awaitSwitch' | 'spinUp' | 'done';
+}
+
+/** Step 7 추가: 화산 껍질 청크 하나가 본체에서 분리됨 (열선 체류 / 90% 자동 마무리). */
+export interface CrustChunkDetachedEvent {
+  readonly partId: ExosuitPartId;
+  readonly chunkIndex: number;
+  readonly cause: 'heat' | 'autoFinish';
+  readonly removedChunks: number;
+  readonly totalChunks: number;
+}
+
+/** Step 7 추가: 도크 정비 암 볼트 체결 순간 — 파츠가 MountedOnDock으로 확정됨. */
+export interface DockPartMountedEvent {
+  readonly partId: ExosuitPartId;
+  readonly mountedCount: number;
+  readonly totalRequired: number;
+}
+
+/** Step 7 추가: 5/5 장착 완료 — 비콘 청록 전환, 기동 레버 잠금 커버 개방. */
+export interface ExosuitDockCompletedEvent {
+  readonly mountedCount: number;
+}
+
+/** Step 7 추가: 커버가 열린 엑소슈트 기동 레버를 당김 (Step 8 최초 탑승 피날레가 구독한다). */
+export interface ExosuitIgnitionRequestedEvent {
+  readonly mountedCount: number;
+}
+
 /** 이벤트 이름 → 페이로드 타입. 새 이벤트는 여기에 한 줄 추가하면 강타입으로 쓸 수 있다. */
 export interface GameEventMap {
   GameStateChanged: GameStateChangedEvent;
@@ -242,6 +285,11 @@ export interface GameEventMap {
   ProcessingBatchCompleted: ProcessingBatchCompletedEvent;
   ProcessingOutputCollected: ProcessingOutputCollectedEvent;
   WorkshopPowerSurge: WorkshopPowerSurgeEvent;
+  RestorationBenchChanged: RestorationBenchChangedEvent;
+  CrustChunkDetached: CrustChunkDetachedEvent;
+  DockPartMounted: DockPartMountedEvent;
+  ExosuitDockCompleted: ExosuitDockCompletedEvent;
+  ExosuitIgnitionRequested: ExosuitIgnitionRequestedEvent;
 }
 
 export type GameEventKey = keyof GameEventMap;

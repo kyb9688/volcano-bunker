@@ -6,7 +6,8 @@
  *  2. 중앙: 엑소슈트 조립 도크 + 비어 있는 7.5m 타이탄 도크, 2층 캣워크·벽면 계단, 천장 갠트리 크레인
  *  3. 우측 공방: 설비 받침대 3 + 구리 배선 + 자석 컨베이어 소켓 3
  *     + Step 6 2차 가공 설비 3종(ProcessingWorkshop: 용광로·열추출기·화학 정제기, 백그라운드 정련은 hangar.update에서 매 프레임)
- *  4. 좌측 공방: 파츠 복원대 베이스 + 작업 스포트라이트
+ *  4. 좌측 공방: Step 7 파츠 복원대(PartRestorationBench: 턴테이블·바이스·열선 노즐·전원 집게) + 작업등
+ *  5. Step 7 중앙 엑소슈트 조립 도크(ExosuitAssemblyDock: 홀로그램 슬롯·공압 정비 암·5구 LED·기동 레버 커버)
  * 모든 구조물은 절차적 PBR 메시 + Rapier 고정 콜라이더. visuals=false면 물리만 만든다 (Node 검증기).
  */
 import * as THREE from 'three';
@@ -23,8 +24,9 @@ import type { BunkerInventory } from '../Data/Models/BunkerInventory.ts';
 import type { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
 import type { CarryPropContext } from './Carry/CarryProp.ts';
 import { DroneControlConsole } from './Console/DroneControlConsole.ts';
-import { buildHangarDocks } from './Hangar/HangarDocks.ts';
-import type { HangarDocks } from './Hangar/HangarDocks.ts';
+import { ExosuitAssemblyDock } from './Assembly/ExosuitAssemblyDock.ts';
+import type { DockHooks } from './Assembly/ExosuitAssemblyDock.ts';
+import { buildTitanDock } from './Hangar/HangarDocks.ts';
 import { createHangarMaterials } from './Hangar/HangarKit.ts';
 import type { HangarBuildContext } from './Hangar/HangarKit.ts';
 import { buildHangarStructure } from './Hangar/HangarStructure.ts';
@@ -35,6 +37,10 @@ import { InteractionRegistry } from './Interaction/InteractionRegistry.ts';
 import { ProcessingWorkshop } from './Processing/ProcessingWorkshop.ts';
 import type { WorkshopHooks } from './Processing/ProcessingWorkshop.ts';
 import { BunkerRecoveryBin } from './Recovery/BunkerRecoveryBin.ts';
+import { PartRestorationBench } from './Restoration/PartRestorationBench.ts';
+import type { RestorationHooks } from './Restoration/PartRestorationBench.ts';
+import { loadPartRestorationConfig } from '../Data/Configs/PartRestorationConfig.ts';
+import type { PartRestorationConfig } from '../Data/Configs/PartRestorationConfig.ts';
 
 export interface BunkerHangarOptions {
   readonly rapier: typeof RAPIER;
@@ -55,6 +61,8 @@ export interface BunkerHangarOptions {
   readonly visuals?: boolean;
   /** Step 6 가공 공방 설정·외부 연결 (없으면 기본 설정 + RefineryYield Lv.1). */
   readonly processing?: { readonly config?: ProcessingStationsConfig; readonly hooks?: WorkshopHooks };
+  /** Step 7 파츠 복원대·조립 도크 설정·외부 연결 (상태 머신·카메라·손·오디오). */
+  readonly restoration?: { readonly config?: PartRestorationConfig; readonly hooks?: RestorationHooks & DockHooks };
 }
 
 export interface BunkerHangar {
@@ -62,7 +70,8 @@ export interface BunkerHangar {
   readonly origin: THREE.Vector3;
   readonly registry: InteractionRegistry;
   readonly structure: HangarStructure;
-  readonly docks: HangarDocks;
+  readonly dock: ExosuitAssemblyDock;
+  readonly bench: PartRestorationBench;
   readonly workshops: HangarWorkshops;
   readonly bin: BunkerRecoveryBin;
   readonly processing: ProcessingWorkshop;
@@ -105,7 +114,11 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   };
 
   const structure = buildHangarStructure(ctx, o.bus);
-  const docks = buildHangarDocks(ctx, { bus: o.bus, parts: o.parts, partsConfig: o.partsConfig, audioDeny: o.deny });
+  buildTitanDock(ctx);
+  const restorationConfig = o.restoration?.config ?? loadPartRestorationConfig();
+  const restorationHooks = o.restoration?.hooks ?? {};
+  const dock = new ExosuitAssemblyDock({ ctx, bus: o.bus, parts: o.parts, partsConfig: o.partsConfig, config: restorationConfig, hooks: restorationHooks, deny: o.deny });
+  const bench = new PartRestorationBench({ ctx, bus: o.bus, parts: o.parts, partsConfig: o.partsConfig, config: restorationConfig, hooks: restorationHooks, deny: o.deny });
   const workshops = buildHangarWorkshops(ctx, { bus: o.bus, parts: o.parts, depositToBin: (type, amount) => o.inventory.depositToBin(type, amount) });
   const propContext: CarryPropContext = { rapier: o.rapier, world: o.world, items: cfg.items, worldParent: o.propParent, visuals };
   const bin = new BunkerRecoveryBin({ ctx, bus: o.bus, inventory: o.inventory, parts: o.parts, partsConfig: o.partsConfig, registry, propContext });
@@ -148,7 +161,8 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
     origin,
     registry,
     structure,
-    docks,
+    dock,
+    bench,
     workshops,
     bin,
     processing,
@@ -169,7 +183,8 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
     },
     update: (dt, timeSec, insideBunker) => {
       structure.update(dt, timeSec);
-      docks.update(dt, timeSec);
+      dock.update(dt, timeSec);
+      bench.update(dt, timeSec);
       workshops.update(dt, timeSec);
       consoleUnit.update(dt, timeSec);
       bin.syncVisuals();
@@ -185,7 +200,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       for (const light of structure.workLights) light.intensity = L.workLightIntensity * blend * surge;
       ctx.materials.coldLed.emissiveIntensity = coldLedBase * surge;
       workLightSurge = surge;
-      if (workshops.benchSpot) workshops.benchSpot.intensity = L.benchSpotIntensity * blend;
+      if (bench.spot) bench.spot.intensity = L.benchSpotIntensity * Math.max(blend, bench.cameraOverride.active ? 1 : 0);
     },
     bindGlobalLights: (h, s, sc) => {
       hemi = h;

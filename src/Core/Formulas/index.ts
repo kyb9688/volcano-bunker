@@ -5,3 +5,4 @@ export * from './HarvestFormulas.ts';
 export * from './GaugeFormulas.ts';
 export * from './SeededRandom.ts';
 export * from './ProcessingFormulas.ts';
+export * from './RestorationFormulas.ts';

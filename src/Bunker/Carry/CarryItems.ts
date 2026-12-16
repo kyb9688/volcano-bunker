@@ -2,6 +2,7 @@
  * 운반 물체 2종.
  * - RawMaterialCrate: 원자재 종류 + 수량(최대 crateCapacityUnits)을 담은 열린 철제 바구니. 안에 수량에 비례한 원석 메시가 보인다.
  * - CarryablePartItem: 석화된 엑소슈트 파츠 덩어리 (복원 전 = 회색 석화 껍질 + 청록 코어, 복원 후 = 금속 본체).
+ *   Step 7: 복원대 통전 시험을 마치면 절차적 내부 본체(RestoredPartModel)로 겉모습이 통째로 바뀐다 (setRestoredModel).
  *   상태(partState)는 PartProgressModel을 그대로 읽는다 (복사본을 들고 있지 않는다).
  */
 import * as THREE from 'three';
@@ -159,6 +160,8 @@ export class CarryablePartItem extends CarryProp {
   private readonly parts: PartProgressModel;
   private readonly shellMaterial: THREE.MeshStandardMaterial | null = null;
   private readonly coreMaterial: THREE.MeshStandardMaterial | null = null;
+  private restoredModel: THREE.Object3D | null = null;
+  private restoredFit = 1;
 
   constructor(ctx: CarryPropContext, partId: ExosuitPartId, partName: string, parts: PartProgressModel) {
     super(ctx, `Part_${partId}_${++partSerial}`, ctx.items.partChunkSizeMeters, ctx.items.partMassKg);
@@ -201,6 +204,38 @@ export class CarryablePartItem extends CarryProp {
 
   get pickupPrompt(): string {
     return `[E] ${this.displayName} 들기`;
+  }
+
+  /** 파츠 표시 이름 (석화·복원 접두어 없이). */
+  get partDisplayName(): string {
+    return this.partName;
+  }
+
+  /** Step 7: 복원된 내부 본체 (없으면 null). */
+  get restoredModelNode(): THREE.Object3D | null {
+    return this.restoredModel;
+  }
+
+  /** 손에 들 때 내부 본체 축척 (가장 긴 변을 운반 상자 가장 긴 변에 맞춤). */
+  get restoredHandScale(): number {
+    return this.restoredFit;
+  }
+
+  /**
+   * Step 7: 복원 완료된 절차적 내부 본체로 겉모습을 바꾼다 (석화 껍질·코어는 숨긴다).
+   * modelSize = 본체 실제 크기(m, 도크 슬롯 scale). 손에서는 운반 상자 크기에 맞춰 줄이고, 도크에서는 1배로 돌아간다.
+   */
+  setRestoredModel(model: THREE.Object3D, modelSize: readonly [number, number, number]): void {
+    for (const child of this.visual.children) if (child !== model) child.visible = false;
+    model.removeFromParent();
+    this.visual.add(model);
+    this.restoredModel = model;
+    this.restoredFit = Math.max(...this.size) / Math.max(...modelSize);
+    model.position.set(0, 0, 0);
+    model.quaternion.identity();
+    model.scale.setScalar(this.restoredFit);
+    model.visible = true;
+    this.visual.visible = true;
   }
 
   /** 상태에 따라 석화(회색) ↔ 복원(금속 광택) 외형을 바꾼다. */
