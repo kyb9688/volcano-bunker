@@ -178,6 +178,13 @@ export class Step4ExteriorHarness {
       hudCenter: () => d.exteriorHud.centerText,
       hudReport: () => d.exteriorHud.reportText,
       hudBanner: () => d.exteriorHud.bannerText,
+      hudPurify: () => d.exteriorHud.purificationText,
+      purification: () => ex.crust.debugSnapshot(),
+      crustTile: (x: number, z: number) => {
+        const t = ex.crust.tileAt(x, z);
+        return t ? { id: t.nodeId, zone: t.zoneId, durability: t.currentDurability, max: t.maxDurability, stage: t.crackStage, shattered: t.isShattered } : null;
+      },
+      hammerRadius: () => d.kit.tool.hammerRadiusMeters,
       sortieLog: () => this.sortieLog.slice(),
       beacons: () => ex.world.beacons.map((b) => ({ name: b.name, opacity: b.material.opacity, visible: b.visible })),
       /** 화면에 투영한 대상 위치 (−1~1이면 화면 안). 안테나 유도등이 보이는지 확인. */

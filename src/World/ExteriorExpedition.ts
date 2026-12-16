@@ -5,10 +5,12 @@ import type { GameEventBus } from '../Core/Events/EventBus.ts';
 import type { GameStateManager } from '../Core/StateMachine/GameStateManager.ts';
 import type { ExosuitPartsConfig } from '../Data/Configs/ExosuitPartsConfig.ts';
 import type { ExteriorZonesConfig } from '../Data/Configs/ExteriorZonesConfig.ts';
+import { loadVolcanicCrustConfig } from '../Data/Configs/VolcanicCrustConfig.ts';
 import type { ExosuitPartId } from '../Data/Enums/index.ts';
 import type { BunkerInventory } from '../Data/Models/BunkerInventory.ts';
 import type { CargoHold } from '../Data/Models/CargoHold.ts';
 import type { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
+import type { VolcanicCrustField } from '../Harvest/Nodes/VolcanicCrustField.ts';
 import type { Stage1HarvestKit } from '../Harvest/Stage1HarvestKit.ts';
 import { ExteriorSortieDirector } from './ExteriorSortieDirector.ts';
 import type { DirectorAudioSink } from './ExteriorSortieDirector.ts';
@@ -63,6 +65,8 @@ export interface ExteriorExpedition {
   readonly gauge: DroneGaugeSystem;
   readonly zones: ExteriorZoneTracker;
   readonly partField: ExosuitPartField;
+  /** 바닥 화산 껍질 그리드 + 1단계 정화 풀밭 레이어 (타일이 깨지면 풀밭이 드러나고 정화율이 오른다). */
+  readonly crust: VolcanicCrustField;
   readonly scanner: PartScannerSystem;
   readonly returns: SortieReturnController;
   readonly director: ExteriorSortieDirector;
@@ -83,6 +87,15 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
 
   const gauge = new DroneGaugeSystem(o.bus, o.zonesConfig.gaugeFormulaParams, o.effectAt('DroneBatteryMax'));
   const zones = new ExteriorZoneTracker(o.bus, o.zonesConfig);
+  // 바닥 화산 껍질 그리드: 외부 구역 바닥 전체를 덮고, 타일이 부서지면 아래 1단계 정화 풀밭이 드러난다.
+  const crust = o.kit.enableCrust({
+    bus: o.bus,
+    config: loadVolcanicCrustConfig(),
+    zones: o.zonesConfig.zones.map((z) => ({ zoneId: z.zoneId, zRangeMeters: z.zRangeMeters, halfWidthMeters: z.halfWidthMeters })),
+    groundHeightAt: world.groundHeightAt,
+    visuals: o.visuals ?? true,
+    seed: 20261216,
+  });
   const partField = new ExosuitPartField({
     rapier: o.rapier,
     world: o.world,
@@ -145,6 +158,7 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
 
   zones.announce();
   gauge.announce();
+  crust.announce();
 
   return {
     root,
@@ -152,6 +166,7 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     gauge,
     zones,
     partField,
+    crust,
     scanner,
     returns,
     director,

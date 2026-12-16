@@ -5,6 +5,7 @@ import { findNodeType } from '../../Data/Configs/VolcanicNodeConfig.ts';
 import type { VolcanicNodesConfig } from '../../Data/Configs/VolcanicNodeConfig.ts';
 import { BreakableVolcanicNode } from './BreakableVolcanicNode.ts';
 import type { NodePlacement } from './BreakableVolcanicNode.ts';
+import type { HarvestTarget } from './HarvestTarget.ts';
 
 type RapierModule = typeof RAPIER;
 
@@ -74,7 +75,7 @@ export class BreakableNodeField {
   }
 
   /** 점에서 노드 중심까지 반경 이내의 살아 있는 노드 (가까운 순). */
-  nodesWithin(point: Vec3Like, radius: number, exclude?: BreakableVolcanicNode): BreakableVolcanicNode[] {
+  nodesWithin(point: Vec3Like, radius: number, exclude?: HarvestTarget): BreakableVolcanicNode[] {
     const found: Array<{ node: BreakableVolcanicNode; d: number }> = [];
     for (const node of this.nodes) {
       if (node === exclude || node.isShattered) continue;

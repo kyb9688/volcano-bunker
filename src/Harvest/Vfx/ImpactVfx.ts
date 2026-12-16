@@ -126,6 +126,7 @@ const RING_DURATION = 0.38;
  * - 균열 타격: 작은 암석 부스러기(물리 없는 가벼운 탄도) + #FF4D1A 열기 스파크
  * - 파열: 재 먼지 구름 + 스파크 다발
  * - Tier 3: 붉은 열기 충격파 링 (전이 반경까지 퍼짐)
+ * - 공압 해머: 바닥 충격파 링(주황) + 껍질이 깨진 자리의 정화 파동(청록·초록 링 + 초록 입자)
  */
 export class ImpactVfx {
   readonly root = new THREE.Group();
@@ -133,6 +134,8 @@ export class ImpactVfx {
   private readonly rng: RandomSource;
   private readonly sparks: ParticleBuffer;
   private readonly dust: ParticleBuffer;
+  /** 1단계 정화 파동의 청록·초록 입자. */
+  private readonly leaves: ParticleBuffer;
   private readonly chips: Chip[] = [];
   private readonly rings: Ring[] = [];
   private chipCursor = 0;
@@ -143,7 +146,8 @@ export class ImpactVfx {
     this.root.name = 'ImpactVfx';
     this.sparks = new ParticleBuffer(256, VolcanicPaletteTokens.HeatDangerOrange.hex.min, true, 2.2, 0.55);
     this.dust = new ParticleBuffer(160, '#A39D93', false, 3.2, -0.04);
-    this.root.add(this.sparks.points, this.dust.points);
+    this.leaves = new ParticleBuffer(192, '#7CFFB4', true, 1.6, 0.3);
+    this.root.add(this.sparks.points, this.dust.points, this.leaves.points);
 
     const chipGeometry = new THREE.TetrahedronGeometry(1, 0);
     const chipMaterial = new THREE.MeshStandardMaterial({ color: '#8E887F', roughness: 0.95, flatShading: true });
@@ -207,17 +211,30 @@ export class ImpactVfx {
 
   /** Tier 3 열기 충격파 링. */
   heatShockwave(center: Vec3Like, radius: number): void {
-    const ring = this.rings.find((r) => !r.active) ?? this.rings.reduce((a, b) => (a.age > b.age ? a : b));
-    ring.active = true;
-    ring.age = 0;
-    ring.radius = radius;
-    ring.mesh.position.set(center.x, Math.max(0.03, center.y * 0.3), center.z);
-    ring.mesh.visible = true;
+    this.spawnRing(center, radius, VolcanicPaletteTokens.HeatDangerOrange.hex.min, Math.max(0.03, center.y * 0.3));
+  }
+
+  /** 공압 해머 바닥 타격 충격파 링 (반경 = 해머 타격 반경). */
+  hammerShockwave(center: Vec3Like, radius: number): void {
+    this.spawnRing(center, radius, '#FFB37A', Math.max(0.03, center.y + 0.035));
+  }
+
+  /** 바닥 껍질이 깨져 1단계 정화 풀밭이 드러날 때 퍼지는 청록·초록 파동 링 + 솟는 초록 입자. */
+  purifyBurst(center: Vec3Like, radius: number): void {
+    this.spawnRing(center, radius, '#6CFFB0', Math.max(0.02, center.y + 0.03));
+    for (let i = 0; i < 16; i++) {
+      const a = this.rng() * Math.PI * 2;
+      const r = this.rng() * radius * 0.55;
+      const origin = { x: center.x + Math.cos(a) * r, y: center.y + 0.06, z: center.z + Math.sin(a) * r };
+      this.v.set(Math.cos(a) * (0.3 + this.rng() * 0.6), 1.0 + this.rng() * 1.4, Math.sin(a) * (0.3 + this.rng() * 0.6));
+      this.leaves.emit(origin, this.v.clone(), 0.5 + this.rng() * 0.5, 0.014 + this.rng() * 0.012);
+    }
   }
 
   update(dt: number): void {
     this.sparks.update(dt);
     this.dust.update(dt);
+    this.leaves.update(dt);
     for (const chip of this.chips) {
       if (!chip.mesh.visible) continue;
       chip.life -= dt;
@@ -253,6 +270,18 @@ export class ImpactVfx {
 
   get activeRingCount(): number {
     return this.rings.filter((r) => r.active).length;
+  }
+
+  /** 링 풀에서 하나 꺼내 지정한 색·위치로 충격파 링을 켠다. */
+  private spawnRing(center: Vec3Like, radius: number, color: THREE.ColorRepresentation, y: number): void {
+    const ring = this.rings.find((r) => !r.active) ?? this.rings.reduce((a, b) => (a.age > b.age ? a : b));
+    ring.active = true;
+    ring.age = 0;
+    ring.radius = radius;
+    ring.material.color.set(color);
+    ring.mesh.position.set(center.x, y, center.z);
+    ring.mesh.scale.setScalar(0.05);
+    ring.mesh.visible = true;
   }
 
   /** 법선 쪽 반구 무작위 방향 × 속력 → this.v */

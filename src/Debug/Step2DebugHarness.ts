@@ -186,7 +186,7 @@ export class Step2DebugHarness {
   private buildSplash(): HTMLDivElement {
     const el = document.createElement('div');
     el.innerHTML = `<div class="title">DRN-01 // REMOTE LINK</div><div class="sub">클릭하면 드론과 연결해 출격합니다</div>
-      <div class="keys">WASD 이동 · 마우스 시선 · 클릭/홀드 치즐 타격 · 1/2/3 치즐 Power Lv.1/4/7 · P/O Power/Speed +1 · R 노드 복구 · V 조준 시험 위치 · B 전이 시험 위치
+      <div class="keys">WASD 이동 · 마우스 시선 · 클릭/홀드 공압 해머 타격 · 1/2/3 치즐 Power Lv.1/4/7 · P/O Power/Speed +1 · R 노드 복구 · V 조준 시험 위치 · B 전이 시험 위치
         · G 게이지 15% · H 구역 열기 · J/F/X 적재 +4/가득/비움 · T 카메라 그래프 · \` 검증 결과</div>`;
     Object.assign(el.style, {
       position: 'fixed', inset: '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px',

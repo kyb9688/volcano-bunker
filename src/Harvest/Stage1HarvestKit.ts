@@ -13,6 +13,8 @@ import type { ChiselArmAnimator, ChiselAudioSink, ImpactPunchReceiver } from './
 import { HitStop } from './Feel/HitStop.ts';
 import { BreakableNodeField } from './Nodes/BreakableNodeField.ts';
 import type { NodePlacement } from './Nodes/BreakableVolcanicNode.ts';
+import { VolcanicCrustField } from './Nodes/VolcanicCrustField.ts';
+import type { VolcanicCrustFieldOptions } from './Nodes/VolcanicCrustField.ts';
 import { MagneticOreDropSystem } from './Ore/MagneticOreDropSystem.ts';
 import type { OreAudioSink } from './Ore/MagneticOreDropSystem.ts';
 import { ShardPool } from './Physics/ShardPool.ts';
@@ -55,6 +57,8 @@ export class Stage1HarvestKit {
   readonly vfx: ImpactVfx;
   readonly tool: PneumaticChiselTool;
   readonly rng: RandomSource;
+  /** 외부 탐사에서만 까는 바닥 화산 껍질 그리드 (enableCrust로 연결). */
+  private crustField: VolcanicCrustField | null = null;
 
   constructor(o: Stage1HarvestKitOptions) {
     this.rng = createSeededRandom(o.seed ?? 20261216);
@@ -99,6 +103,23 @@ export class Stage1HarvestKit {
     this.root.add(this.field.root, this.shards.root, this.ores.root, this.vfx.root);
   }
 
+  get crust(): VolcanicCrustField | null {
+    return this.crustField;
+  }
+
+  /**
+   * 바닥 화산 껍질 그리드 + 1단계 정화 풀밭 레이어를 켜고 조준기·해머에 연결한다.
+   * 시험장(Step 3)처럼 부르지 않으면 기존 노드 전용 동작 그대로다.
+   */
+  enableCrust(options: VolcanicCrustFieldOptions): VolcanicCrustField {
+    const field = new VolcanicCrustField(options);
+    this.crustField = field;
+    this.targeter.setCrustField(field);
+    this.tool.setCrustField(field);
+    this.root.add(field.root);
+    return field;
+  }
+
   /** 실제 프레임 시간 → 히트스톱을 뺀 시뮬레이션 시간. */
   consumeFrame(realDt: number): number {
     return this.hitStop.consume(realDt);
@@ -109,11 +130,12 @@ export class Stage1HarvestKit {
     this.tool.update(simDt, timeSec);
   }
 
-  /** 물리 스텝 뒤: 파편·원석·노드·VFX. */
+  /** 물리 스텝 뒤: 파편·원석·노드·바닥 껍질·VFX. */
   afterPhysics(simDt: number, timeSec: number): void {
     this.shards.update(simDt);
     this.ores.update(simDt, timeSec);
     this.field.update(simDt, timeSec);
+    this.crustField?.update(simDt, timeSec);
     this.vfx.update(simDt);
   }
 
@@ -122,6 +144,7 @@ export class Stage1HarvestKit {
     this.shards.releaseAll();
     this.ores.clear();
     this.field.respawnAll((node) => node.partId === null);
+    this.crustField?.respawnAll();
   }
 
   /** Step 4: 새 출격 때 일반 노드만 되살린다 (파편·원석은 그대로). */

@@ -1,0 +1,39 @@
+{
+  "tileSizeMeters": 1.25,
+  "crustThicknessMeters": 0.14,
+  "crustTopOffsetMeters": 0.045,
+  "purifiedOffsetMeters": 0.028,
+  "hatchClearRadiusMeters": 2.6,
+  "crackStages": 3,
+  "aoeMinDamageRatio": 0.65,
+  "hammerBaseRadiusMeters": 0.95,
+  "hammerRadiusPerPowerLevel": 0.055,
+  "hammerMaxRadiusMeters": 2.2,
+  "zoneTuning": [
+    {
+      "zoneId": "ZONE_1A",
+      "tileDurability": 36,
+      "drops": [
+        { "materialType": "VolcanicSlag", "chance": 1.0, "minCount": 1, "maxCount": 1, "unitWeight": 1 }
+      ]
+    },
+    {
+      "zoneId": "ZONE_1B",
+      "tileDurability": 64,
+      "drops": [
+        { "materialType": "VolcanicSlag", "chance": 1.0, "minCount": 1, "maxCount": 1, "unitWeight": 1 },
+        { "materialType": "CharredScrap", "chance": 0.3, "minCount": 1, "maxCount": 1, "unitWeight": 1 }
+      ]
+    },
+    {
+      "zoneId": "ZONE_1C",
+      "tileDurability": 96,
+      "drops": [
+        { "materialType": "VolcanicSlag", "chance": 1.0, "minCount": 1, "maxCount": 1, "unitWeight": 1 },
+        { "materialType": "RawObsidian", "chance": 0.16, "minCount": 1, "maxCount": 1, "unitWeight": 2 },
+        { "materialType": "MagmaCrystal", "chance": 0.1, "minCount": 1, "maxCount": 1, "unitWeight": 2 },
+        { "materialType": "SulfurDust", "chance": 0.1, "minCount": 1, "maxCount": 1, "unitWeight": 1 }
+      ]
+    }
+  ]
+}

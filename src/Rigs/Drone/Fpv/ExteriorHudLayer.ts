@@ -1,5 +1,5 @@
 import type { GameEventBus } from '../../../Core/Events/EventBus.ts';
-import type { SortieReturnEvent } from '../../../Core/Events/GameEvents.ts';
+import type { PurificationProgressEvent, SortieReturnEvent } from '../../../Core/Events/GameEvents.ts';
 import type { Unsubscribe } from '../../../Core/Events/Signal.ts';
 import { ProcessedCurrencyType } from '../../../Data/Enums/index.ts';
 import { VolcanicPaletteTokens } from '../../../Data/VisualTokens/VolcanicPaletteTokens.ts';
@@ -7,6 +7,8 @@ import { VolcanicPaletteTokens } from '../../../Data/VisualTokens/VolcanicPalett
 const CYAN = VolcanicPaletteTokens.RestorationCyan.hex.min;
 const HEAT = VolcanicPaletteTokens.HeatDangerOrange.hex.min;
 const WHITE = VolcanicPaletteTokens.FacilityColdWhite.hex.min;
+/** 1단계 정화 풀밭·정화율 HUD 색 (청록과 초록 사이). */
+const PURIFY = '#7CFFB2';
 
 /** 원자재 HUD 약칭. */
 const MATERIAL_LABELS: Readonly<Record<string, string>> = {
@@ -26,15 +28,31 @@ const PART_LABELS: Readonly<Record<string, string>> = {
   PileBunkerArm: '유압 파일 벙커 팔',
 };
 
+/** 정화율 표기: 0% · 10% 미만은 소수 한 자리(타일 한두 장으로도 즉시 오르는 게 보이게) · 그 위는 정수. */
+function formatPercent(ratio: number): string {
+  const pct = Math.max(0, Math.min(1, ratio)) * 100;
+  if (pct < 0.05) return '0%';
+  if (pct < 10) return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
+}
+
 /**
  * Step 4 외부 탐사 HUD 층 (FpvHud.root 안에 붙어 같은 가시성을 따른다).
- * EventBus만 구독한다: 구역 이름·열 부하·냉각제 수·티어 부족 경고·스캔 결과·제염/신호 두절/복구 리포트.
+ * EventBus만 구독한다: 구역 이름·열 부하·냉각제 수·티어 부족 경고·스캔 결과·제염/신호 두절/복구 리포트,
+ * 그리고 바닥 화산 껍질이 깨질 때마다 오르는 구역 정화율(정화율 XX%).
  */
 export class ExteriorHudLayer {
   readonly root: HTMLDivElement;
 
   private readonly unsubscribers: Unsubscribe[] = [];
   private readonly zone: HTMLDivElement;
+  private readonly purify: HTMLDivElement;
+  private readonly purifyLabel: HTMLSpanElement;
+  private readonly purifyTotal: HTMLSpanElement;
+  private readonly purifyFill: HTMLDivElement;
+  private readonly zonePurify = new Map<string, PurificationProgressEvent>();
+  private currentZoneId = '';
+  private totalRatio = 0;
   private readonly heat: HTMLDivElement;
   private readonly heatFill: HTMLDivElement;
   private readonly coolant: HTMLDivElement;
@@ -54,13 +72,29 @@ export class ExteriorHudLayer {
     parent.appendChild(this.root);
 
     this.zone = this.div({ position: 'absolute', top: '74px', left: '50%', transform: 'translateX(-50%)', letterSpacing: '0.14em', fontSize: '12px', opacity: '0.85', textShadow: '0 0 6px rgba(0,0,0,0.6)' });
+    // 정화율 HUD: 상단 구역명 바로 아래, 현재 구역의 정화된 타일 비율(%)
+    this.purify = this.div({ position: 'absolute', top: '94px', left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', fontSize: '13px', letterSpacing: '0.14em', color: PURIFY, textShadow: '0 0 6px rgba(0,0,0,0.65)' });
+    const purifyRow = this.div({ display: 'flex', alignItems: 'baseline', gap: '8px' });
+    this.purifyLabel = document.createElement('span');
+    this.purifyLabel.textContent = '정화율 0%';
+    purifyRow.appendChild(this.purifyLabel);
+    this.purifyTotal = document.createElement('span');
+    this.purifyTotal.style.fontSize = '10px';
+    this.purifyTotal.style.opacity = '0.75';
+    this.purifyTotal.textContent = '전체 0%';
+    purifyRow.appendChild(this.purifyTotal);
+    this.purify.appendChild(purifyRow);
+    const purifyTrack = this.div({ width: '168px', height: '4px', background: 'rgba(43,47,54,0.7)', border: `1px solid ${PURIFY}55` });
+    this.purifyFill = this.div({ height: '100%', width: '0%', background: PURIFY, transition: 'width 0.12s linear' }, purifyTrack);
+    this.purify.appendChild(purifyTrack);
+
     this.heat = this.div({ position: 'absolute', left: '26px', bottom: '222px', width: '148px', fontSize: '11px', letterSpacing: '0.08em' });
     this.heat.textContent = 'HEAT LOAD';
     const track = this.div({ marginTop: '3px', height: '5px', background: 'rgba(43,47,54,0.7)', border: `1px solid ${HEAT}55` }, this.heat);
     this.heatFill = this.div({ height: '100%', width: '0%', background: HEAT, transition: 'width 0.12s linear' }, track);
     this.coolant = this.div({ position: 'absolute', left: '26px', bottom: '200px', fontSize: '11px', letterSpacing: '0.08em', color: CYAN });
     this.center = this.div({ position: 'absolute', top: '58%', left: '50%', transform: 'translateX(-50%)', padding: '4px 12px', fontSize: '15px', letterSpacing: '0.1em', border: `1px solid ${HEAT}`, background: 'rgba(43,20,12,0.55)', color: HEAT, opacity: '0', transition: 'opacity 0.15s' });
-    this.toast = this.div({ position: 'absolute', top: '112px', left: '50%', transform: 'translateX(-50%)', fontSize: '12px', letterSpacing: '0.12em', color: CYAN, opacity: '0', transition: 'opacity 0.25s' });
+    this.toast = this.div({ position: 'absolute', top: '136px', left: '50%', transform: 'translateX(-50%)', fontSize: '12px', letterSpacing: '0.12em', color: CYAN, opacity: '0', transition: 'opacity 0.25s' });
     this.banner = this.div({ position: 'absolute', top: '40%', left: '50%', transform: 'translate(-50%, -50%)', fontSize: '24px', letterSpacing: '0.3em', textAlign: 'center', display: 'none' });
     this.report = this.div({ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', minWidth: '420px', padding: '18px 24px', border: `1px solid ${CYAN}`, background: 'rgba(8,14,18,0.82)', display: 'none', whiteSpace: 'pre', fontSize: '13px', lineHeight: '1.7' });
 
@@ -68,6 +102,13 @@ export class ExteriorHudLayer {
       bus.subscribe('ZoneHeatChanged', (e) => {
         this.zone.textContent = `${e.zoneId.replace('ZONE_', 'ZONE ')} · ${e.displayName ?? ''} · HEAT ×${e.heatMultiplier.toFixed(1)}`;
         this.zone.style.color = e.heatMultiplier >= 2 ? HEAT : e.heatMultiplier > 1 ? '#FFB27A' : WHITE;
+        this.currentZoneId = e.zoneId;
+        this.renderPurify();
+      }),
+      bus.subscribe('PurificationProgress', (e) => {
+        this.zonePurify.set(e.zoneId, e);
+        this.totalRatio = e.totalRatio;
+        this.renderPurify();
       }),
       bus.subscribe('GaugeState', (e) => {
         const ratio = Math.max(0, Math.min(1, e.heatLoadRatio ?? 0));
@@ -89,6 +130,18 @@ export class ExteriorHudLayer {
       }),
     );
     this.setCoolant(0);
+    this.renderPurify();
+  }
+
+  /** 현재 구역 정화율 문구 ("정화율 12%"). */
+  get purificationText(): string {
+    return this.purifyLabel.textContent ?? '';
+  }
+
+  /** 현재 구역 정화율 0~1. */
+  get purificationRatio(): number {
+    const z = this.zonePurify.get(this.currentZoneId);
+    return z ? z.zoneRatio : 0;
   }
 
   /** 디버그·검증: 지금 화면 가운데 경고 문구. */
@@ -119,6 +172,14 @@ export class ExteriorHudLayer {
   dispose(): void {
     for (const u of this.unsubscribers.splice(0)) u();
     this.root.remove();
+  }
+
+  private renderPurify(): void {
+    const z = this.zonePurify.get(this.currentZoneId);
+    const ratio = z ? z.zoneRatio : 0;
+    this.purifyLabel.textContent = `정화율 ${formatPercent(ratio)}`;
+    this.purifyTotal.textContent = `전체 ${formatPercent(this.totalRatio)}`;
+    this.purifyFill.style.width = `${Math.min(100, ratio * 100).toFixed(1)}%`;
   }
 
   private setCoolant(n: number): void {

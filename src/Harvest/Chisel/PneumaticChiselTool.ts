@@ -17,7 +17,8 @@ import type { Stage1BalanceConfig } from '../../Data/Configs/ConfigSchema.ts';
 import { AudioFrequencyBand, RawMaterialType } from '../../Data/Enums/index.ts';
 import type { HitStop } from '../Feel/HitStop.ts';
 import type { BreakableNodeField } from '../Nodes/BreakableNodeField.ts';
-import type { BreakableVolcanicNode } from '../Nodes/BreakableVolcanicNode.ts';
+import type { HarvestTarget } from '../Nodes/HarvestTarget.ts';
+import type { CrustTile, VolcanicCrustField } from '../Nodes/VolcanicCrustField.ts';
 import type { MagneticOreDropSystem, OreSpawnRequest } from '../Ore/MagneticOreDropSystem.ts';
 import type { ShardPool } from '../Physics/ShardPool.ts';
 import type { AimPose, ForwardProjectionTargeter, TargetHit } from '../Targeting/ForwardProjectionTargeter.ts';
@@ -63,11 +64,13 @@ export interface PneumaticChiselDeps {
 }
 
 /**
- * 양팔 공압 마이크로 치즐 (1단계 IHarvestTool).
- * - 클릭 단발이든 홀드든 1 / HitsPerSec(lv) 주기로 끊어지는 개별 피스톤 스트로크만 낸다 (지속 드릴·레이저 금지).
+ * 양팔 공압 해머 (1단계 IHarvestTool, 구 공압 치즐 도구의 인터페이스·이름을 이어받음).
+ * - 클릭 단발이든 홀드든 1 / HitsPerSec(lv) 주기로 끊어지는 개별 해머 스윙만 낸다 (지속 드릴·레이저 금지).
  * - 피해량·연타 속도는 stage1.balance.json의 ChiselPower·ChiselAttackSpeed 수식으로 계산.
  * - Tier 1 오른팔 단타 / Tier 2 양팔 교대 / Tier 3 열선 코일 + 반경 내 인접 노드 열기 전이.
- * - 1·2타 '톡!' 균열 + 스파크, 최종타 '파직!' = 0.018s 히트스톱 + 물리 파편 + 바닥 노출 + 팝콘 원석.
+ * - 바닥 화산 껍질(VolcanicCrustField)을 때리면 해머 반경(AoE) 안의 타일들이 함께 피해를 받는다.
+ *   ChiselPower 레벨이 오르면 피해량과 타격 반경이 커지고, 균열 단계가 깊어지다 HP 0에서 부서진다.
+ * - 1·2타 '탕!' 균열 + 스파크 + 바닥 충격파 링, 최종타 = 0.018s 히트스톱 + 물리 파편 + 정화 파동 + 팝콘 원석.
  */
 export class PneumaticChiselTool implements IHarvestTool {
   readonly audioBand = AudioFrequencyBand.Stage1_HighCrispOnly;
@@ -95,6 +98,8 @@ export class PneumaticChiselTool implements IHarvestTool {
   private lastArmUsed: ChiselArm = 'right';
   private readonly centroid = new THREE.Vector3();
   private enabled = true;
+  /** 외부 탐사에서만 연결되는 바닥 화산 껍질 그리드. */
+  private crust: VolcanicCrustField | null = null;
 
   constructor(deps: PneumaticChiselDeps) {
     this.d = deps;
@@ -159,7 +164,17 @@ export class PneumaticChiselTool implements IHarvestTool {
 
   // ───────────── 조회 ─────────────
 
-  get stats(): { damage: number; hitsPerSec: number; intervalSec: number; powerLevel: number; speedLevel: number; strikes: number; lastArm: ChiselArm } {
+  /** 바닥 화산 껍질 그리드 연결 (Stage1HarvestKit.enableCrust). */
+  setCrustField(crust: VolcanicCrustField | null): void {
+    this.crust = crust;
+  }
+
+  /** 현재 해머 타격 반경 (m). ChiselPower 레벨이 오를수록 넓어진다. 껍질이 없으면 0. */
+  get hammerRadiusMeters(): number {
+    return this.crust ? this.crust.hammerRadiusFor(this.powerLevel) : 0;
+  }
+
+  get stats(): { damage: number; hitsPerSec: number; intervalSec: number; powerLevel: number; speedLevel: number; strikes: number; lastArm: ChiselArm; hammerRadiusMeters: number } {
     return {
       damage: this.damage,
       hitsPerSec: this.hitsPerSec,
@@ -168,6 +183,7 @@ export class PneumaticChiselTool implements IHarvestTool {
       speedLevel: this.speedLevel,
       strikes: this.strikes,
       lastArm: this.lastArmUsed,
+      hammerRadiusMeters: this.hammerRadiusMeters,
     };
   }
 
@@ -248,15 +264,39 @@ export class PneumaticChiselTool implements IHarvestTool {
     };
     const result = target.node.applyStrike(payload);
     this.onNodeDamaged.emit(result);
-    this.feedback(target.node, result, target.point, target.normal, arm);
+    this.feedback(target.node, result, target.point, target.normal, arm, true);
 
-    // Tier 3: 인접 노드 열기 전이
-    if (this.tier >= 3 && !result.blockedByTier) this.heatSplash(target.node, target.point, direction);
-    // 파쇄된 노드는 조준 후보에서 빠지므로, 바로 다시 찾아 레티클 해제(StrikeTargetChanged null)까지 발행한다
+    // 바닥 화산 껍질 범위 파쇄(AoE): 망치가 닿은 반경 안 타일들이 함께 금이 가고 부서진다
+    const crust = this.crust;
+    if (crust && !result.blockedByTier) {
+      const radius = crust.hammerRadiusFor(this.powerLevel);
+      const source = target.node.targetKind === 'crust' ? (target.node as CrustTile) : null;
+      const area = crust.strikeArea(source, target.point, radius, this.damage, this.tier, direction, this.tier >= 3, this.timeSec);
+      let sfxPlayed = result.shattered;
+      for (const hit of area) {
+        this.onNodeDamaged.emit(hit.result);
+        if (hit.result.shattered) {
+          this.shatterCrust(hit.tile, hit.point, !sfxPlayed);
+          sfxPlayed = true;
+        } else if (!hit.result.blockedByTier) {
+          const stage = Math.min(2, Math.max(1, hit.result.crackStage)) as 1 | 2;
+          this.d.vfx?.strikeBurst(hit.point, { x: 0, y: 1, z: 0 }, 1, Math.max(2, Math.floor(this.cfg.impactFeel.sparkCountPerStrike / 4)), stage);
+        }
+      }
+      // 매 타격마다 바닥 충격파 링: 바닥 타일이면 그 타격점, 노드면 그 아래 바닥 높이
+      const ringPoint = target.node.targetKind === 'crust'
+        ? target.point
+        : new THREE.Vector3(target.point.x, crust.topHeightAt(target.point.x, target.point.z), target.point.z);
+      this.d.vfx?.hammerShockwave(ringPoint, radius);
+    }
+
+    // Tier 3: 인접 노드 열기 전이 (노드 대상일 때)
+    if (target.node.targetKind === 'node' && this.tier >= 3 && !result.blockedByTier) this.heatSplash(target.node, target.point, direction);
+    // 파쇄된 대상은 조준 후보에서 빠지므로, 바로 다시 찾아 레티클 해제(StrikeTargetChanged null)까지 발행한다
     if (result.shattered) this.refreshTarget();
   }
 
-  private feedback(node: BreakableVolcanicNode, result: HitResult, point: THREE.Vector3, normal: THREE.Vector3, arm: ChiselArm): void {
+  private feedback(node: HarvestTarget, result: HitResult, point: THREE.Vector3, normal: THREE.Vector3, arm: ChiselArm, playSfx: boolean): void {
     const feel = this.cfg.impactFeel;
     if (result.blockedByTier) {
       // 티어 부족: 금속성으로 튕겨 나간다 (반동 + 스파크만, 균열·피해 없음) → "상위 치즐 출력 필요"
@@ -272,7 +312,8 @@ export class PneumaticChiselTool implements IHarvestTool {
     if (result.shattered) {
       this.d.arms?.triggerStrikeRecoil(arm, true);
       this.d.punch?.applyImpactPunch(feel.cameraPunchPosMeters * feel.shatterPunchMultiplier, THREE.MathUtils.degToRad(feel.cameraPunchPitchDeg * feel.shatterPunchMultiplier));
-      this.shatterNode(node, point);
+      if (node.targetKind === 'crust') this.shatterCrust(node as CrustTile, point, playSfx);
+      else this.shatterNode(node, point);
       return;
     }
     this.d.arms?.triggerStrikeRecoil(arm, false);
@@ -283,15 +324,15 @@ export class PneumaticChiselTool implements IHarvestTool {
   }
 
   /** 파열 처리: 히트스톱 → 파편 폭발 → 먼지·스파크 → 팝콘 원석 → 신호. */
-  private shatterNode(node: BreakableVolcanicNode, point: THREE.Vector3): void {
+  private shatterNode(node: HarvestTarget, point: THREE.Vector3): void {
     this.d.hitStop.trigger(this.cfg.impactFeel.hitstopDurationSec);
-    this.d.shards.burst({ basePosition: node.basePosition, radius: node.type.radiusMeters, height: node.type.heightMeters, material: node.shardMaterial });
-    this.d.vfx?.shatterBurst(node.basePosition, node.type.radiusMeters, node.type.heightMeters);
+    this.d.shards.burst({ basePosition: node.basePosition, radius: node.radiusMeters, height: node.heightMeters, material: node.shardMaterial });
+    this.d.vfx?.shatterBurst(node.basePosition, node.radiusMeters, node.heightMeters);
     this.d.audio?.playNodeShatter();
 
     const requests: OreSpawnRequest[] = [];
     const drops: { type: RawMaterialType; amount: number }[] = [];
-    for (const drop of node.type.drops) {
+    for (const drop of node.drops) {
       const count = evaluateRandomCount(drop.minCount, drop.maxCount, this.rng());
       for (let i = 0; i < count; i++) requests.push({ type: drop.materialType, unitWeight: drop.unitWeight });
       if (count > 0) drops.push({ type: drop.materialType, amount: count });
@@ -299,10 +340,34 @@ export class PneumaticChiselTool implements IHarvestTool {
     if (node.partId) requests.push({ type: RawMaterialType.PetrifiedPart, unitWeight: 0, partId: node.partId });
     this.d.ores.spawnBurst(node.centroid(this.centroid), requests);
     this.onNodeShattered.emit({ nodeId: node.nodeId, hitPoint: point.clone(), drops, partId: node.partId });
+
+    // 노드·파츠 껍질이 깨져 드러난 자리의 바닥 껍질 타일도 함께 부서져 1단계 풀밭이 드러난다
+    const crust = this.crust;
+    if (crust) {
+      const under = crust.breakTileAt(node.basePosition.x, node.basePosition.z, this.tier, this.timeSec);
+      if (under) this.shatterCrust(under, under.basePosition.clone(), false);
+    }
+  }
+
+  /** 바닥 화산 껍질 타일 파쇄: 히트스톱 → 껍질 파편 → 먼지 → 정화 파동(청록/초록 링) → 팝콘 원석 → 신호. */
+  private shatterCrust(tile: CrustTile, point: THREE.Vector3, playSfx: boolean): void {
+    this.d.hitStop.trigger(this.cfg.impactFeel.hitstopDurationSec);
+    this.d.shards.burst({ basePosition: tile.basePosition, radius: tile.radiusMeters, height: tile.heightMeters, material: tile.shardMaterial });
+    this.d.vfx?.shatterBurst(tile.basePosition, tile.radiusMeters, tile.heightMeters);
+    this.d.vfx?.purifyBurst(tile.basePosition, tile.radiusMeters * 2.4);
+    if (playSfx) this.d.audio?.playNodeShatter();
+
+    const requests = tile.rollDrops(this.rng);
+    if (requests.length > 0) {
+      const origin = tile.basePosition;
+      this.d.ores.spawnBurst({ x: origin.x, y: origin.y + 0.04, z: origin.z }, requests);
+    }
+    const drops: { type: RawMaterialType; amount: number }[] = requests.map((r) => ({ type: r.type, amount: 1 }));
+    this.onNodeShattered.emit({ nodeId: tile.nodeId, hitPoint: point.clone(), drops, partId: null });
   }
 
   /** Tier 3 열기 전이: 타격점 반경 안 인접 노드에 피해 × 비율, 붉은 충격파 링. 전이로 다시 전이하지는 않는다. */
-  private heatSplash(source: BreakableVolcanicNode, point: THREE.Vector3, direction: THREE.Vector3): void {
+  private heatSplash(source: HarvestTarget, point: THREE.Vector3, direction: THREE.Vector3): void {
     const te = this.cfg.tierEvolution;
     this.d.vfx?.heatShockwave(point, te.tier3SplashRadiusMeters);
     const splashDamage = evaluateSplashDamage(this.damage, te.tier3SplashDamageRatio);

@@ -255,6 +255,19 @@ export interface ExosuitIgnitionRequestedEvent {
   readonly mountedCount: number;
 }
 
+/** 바닥 화산 껍질 정화 진행: 타일이 부서져 1단계 풀밭이 드러날 때마다 발행한다. */
+export interface PurificationProgressEvent {
+  /** 마지막으로 부서진 타일의 구역 (이번 진행으로 값이 바뀐 구역). */
+  readonly zoneId: string;
+  readonly zonePurified: number;
+  readonly zoneTotal: number;
+  /** 그 구역 정화율 0~1 (부서진 타일 수 / 구역 전체 타일 수). */
+  readonly zoneRatio: number;
+  readonly totalPurified: number;
+  readonly totalTiles: number;
+  readonly totalRatio: number;
+}
+
 /** 이벤트 이름 → 페이로드 타입. 새 이벤트는 여기에 한 줄 추가하면 강타입으로 쓸 수 있다. */
 export interface GameEventMap {
   GameStateChanged: GameStateChangedEvent;
@@ -290,6 +303,7 @@ export interface GameEventMap {
   DockPartMounted: DockPartMountedEvent;
   ExosuitDockCompleted: ExosuitDockCompletedEvent;
   ExosuitIgnitionRequested: ExosuitIgnitionRequestedEvent;
+  PurificationProgress: PurificationProgressEvent;
 }
 
 export type GameEventKey = keyof GameEventMap;

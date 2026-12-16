@@ -11,6 +11,8 @@ import type { ExosuitPartId } from '../../Data/Enums/index.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 import { createCrackMaterial } from './CrackMaterial.ts';
 import type { CrackUniforms } from './CrackMaterial.ts';
+import type { NodeDropConfig } from '../../Data/Configs/VolcanicNodeConfig.ts';
+import type { HarvestTarget } from './HarvestTarget.ts';
 import { buildNodeGeometry, hullPoints, shapeKindForType } from './NodeShapes.ts';
 import type { NodeShapeKind } from './NodeShapes.ts';
 
@@ -48,8 +50,9 @@ const VISUAL_LAMBDA = 14;
  * 내구도 비율 r로 균열 단계를 정하고(0 → 1 → 2 → 파열), 파열되면 콜라이더를 끄고 아래 구 문명 바닥을 드러낸다.
  * 파편 폭발·원석 드롭은 도구(PneumaticChiselTool)가 ShardPool·MagneticOreDropSystem으로 처리한다.
  */
-export class BreakableVolcanicNode implements IBreakableNode {
+export class BreakableVolcanicNode implements IBreakableNode, HarvestTarget {
   readonly nodeId: string;
+  readonly targetKind = 'node' as const;
   readonly type: VolcanicNodeTypeConfig;
   readonly shape: NodeShapeKind;
   readonly partId: ExosuitPartId | null;
@@ -150,6 +153,19 @@ export class BreakableVolcanicNode implements IBreakableNode {
 
   get maxDurability(): number {
     return this.type.maxDurability;
+  }
+
+  /** 해머/조준 공통 인터페이스(HarvestTarget): 노드 종류 설정의 크기·드롭을 그대로 읽는다. */
+  get radiusMeters(): number {
+    return this.type.radiusMeters;
+  }
+
+  get heightMeters(): number {
+    return this.type.heightMeters;
+  }
+
+  get drops(): readonly NodeDropConfig[] {
+    return this.type.drops;
   }
 
   get currentDurability(): number {
@@ -320,37 +336,31 @@ function buildRebar(type: VolcanicNodeTypeConfig, rng: () => number): THREE.Grou
   return group;
 }
 
-/** 파쇄 후 드러나는 구 문명 슬레이트 철판 바닥 + 노란 산업 안전선 + 볼트. */
+/** 파쇄 후 드러나는 1단계 정화 풀밭 조각: 초록 잔디 원판 + 짙은 풀 테두리 + 작은 풀잎 다발. */
 function buildCivilizationFloorPatch(radius: number, rng: () => number): THREE.Group {
   const group = new THREE.Group();
-  group.name = 'CivilizationFloorPatch';
-  const slate = new THREE.MeshStandardMaterial({ color: VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min, roughness: 0.55, metalness: 0.55 });
-  const stripe = new THREE.MeshStandardMaterial({ color: VolcanicPaletteTokens.SafetyStripeYellow.hex.min, roughness: 0.6, metalness: 0.1 });
-  const ashRim = new THREE.MeshStandardMaterial({ color: '#8D877D', roughness: 1, metalness: 0 });
+  group.name = 'PurifiedGrassPatch';
+  const grass = new THREE.MeshStandardMaterial({ color: '#5C9E42', roughness: 0.96, metalness: 0 });
+  const rimMaterial = new THREE.MeshStandardMaterial({ color: '#3F7A2E', roughness: 1, metalness: 0 });
+  const bladeMaterial = new THREE.MeshStandardMaterial({ color: '#8FD360', roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
   const plateRadius = radius * 0.9;
-  const plate = new THREE.Mesh(new THREE.CircleGeometry(plateRadius, 28).rotateX(-Math.PI / 2), slate);
+  const plate = new THREE.Mesh(new THREE.CircleGeometry(plateRadius, 28).rotateX(-Math.PI / 2), grass);
   plate.position.y = 0.006;
   group.add(plate);
-  // 깨진 자리 가장자리의 어두운 재 테
-  const rim = new THREE.Mesh(new THREE.RingGeometry(plateRadius, radius * 1.08, 28).rotateX(-Math.PI / 2), ashRim);
+  // 깨진 자리 가장자리의 풀 테
+  const rim = new THREE.Mesh(new THREE.RingGeometry(plateRadius, radius * 1.08, 28).rotateX(-Math.PI / 2), rimMaterial);
   rim.position.y = 0.005;
   group.add(rim);
-  // 사선 안전선 2줄 (판 안쪽으로 잘린 줄무늬)
-  const angle = rng() * Math.PI;
-  for (const offset of [-0.22, 0.22]) {
-    const half = Math.sqrt(Math.max(0, plateRadius * plateRadius - (offset * plateRadius) ** 2));
-    const band = new THREE.Mesh(new THREE.PlaneGeometry(half * 2 * 0.96, plateRadius * 0.12).rotateX(-Math.PI / 2), stripe);
-    band.position.set(-Math.sin(angle) * offset * plateRadius, 0.008, Math.cos(angle) * offset * plateRadius);
-    band.rotation.y = -angle;
-    group.add(band);
-  }
-  // 철판 이음새 볼트
-  const boltMaterial = new THREE.MeshStandardMaterial({ color: '#4A4F57', roughness: 0.4, metalness: 0.8 });
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + angle;
-    const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 8), boltMaterial);
-    bolt.position.set(Math.cos(a) * plateRadius * 0.78, 0.012, Math.sin(a) * plateRadius * 0.78);
-    group.add(bolt);
+  // 작은 풀잎·클로버 다발
+  for (let i = 0; i < 12; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = Math.sqrt(rng()) * plateRadius * 0.8;
+    const h = 0.045 + rng() * 0.05;
+    const leaf = new THREE.Mesh(new THREE.PlaneGeometry(0.035, h).translate(0, h / 2, 0), bladeMaterial);
+    leaf.position.set(Math.cos(a) * r, 0.008, Math.sin(a) * r);
+    leaf.rotation.y = rng() * Math.PI;
+    leaf.rotation.x = (rng() - 0.5) * 0.5;
+    group.add(leaf);
   }
   return group;
 }
