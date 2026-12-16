@@ -1,0 +1,401 @@
+/**
+ * 개방형 수직 격납고 골조: 바닥·벽·지붕(외벽 콘크리트), 천장 LED, 2층 철제 캣워크(난간), 벽면 계단, 천장 갠트리 크레인,
+ * 입구 벽의 초대형 경계선 방폭문(외벽 쪽 드론 셔터 포함), 좌측 2층 에어락 방폭문, 바닥 드론 회수 해치 + 승강 챔버.
+ * 작은 방으로 나누지 않는다: 내부는 벽 하나 없이 24 × 30 × 14m 한 공간이다.
+ */
+import * as THREE from 'three';
+import type { IInteractable } from '../../Core/Contracts/IInteractable.ts';
+import type { InteractionContext } from '../../Core/Contracts/HarvestTypes.ts';
+import type { GameEventBus } from '../../Core/Events/EventBus.ts';
+import { evaluateDampingAlpha } from '../../Core/Formulas/Damping.ts';
+import { PALETTE, box, fixedBox, floorFrame, floorLine, signPanel, strut } from './HangarKit.ts';
+import type { HangarBuildContext } from './HangarKit.ts';
+
+export interface HangarStructure {
+  readonly hatch: HangarHatchAnimator;
+  readonly workLights: readonly THREE.PointLight[];
+  readonly airlock: IInteractable;
+  /** 계단 정보 (검증용). */
+  readonly stair: { readonly steps: number; readonly riser: number; readonly topX: number; readonly z: number };
+  update(dt: number, timeSec: number): void;
+}
+
+/** 드론 회수 해치 개폐 (바닥 해치 문짝 + 외벽 셔터 + 승강 챔버 표시등). */
+export class HangarHatchAnimator {
+  private amount = 0;
+  private target = 0;
+  private rate = 1;
+  private readonly leafPivots: THREE.Object3D[];
+  private readonly shutter: THREE.Object3D | null;
+  private readonly shutterTravel: number;
+  private readonly ledMaterial: THREE.MeshStandardMaterial | null;
+
+  constructor(leafPivots: THREE.Object3D[], shutter: THREE.Object3D | null, shutterTravel: number, ledMaterial: THREE.MeshStandardMaterial | null) {
+    this.leafPivots = leafPivots;
+    this.shutter = shutter;
+    this.shutterTravel = shutterTravel;
+    this.ledMaterial = ledMaterial;
+  }
+
+  /** 0 = 닫힘, 1 = 열림. */
+  get openAmount(): number {
+    return this.amount;
+  }
+
+  get isFullyOpen(): boolean {
+    return this.amount >= 1;
+  }
+
+  get isFullyClosed(): boolean {
+    return this.amount <= 0;
+  }
+
+  get targetOpen(): boolean {
+    return this.target > 0;
+  }
+
+  open(durationSec: number): void {
+    this.target = 1;
+    this.rate = 1 / Math.max(1e-3, durationSec);
+  }
+
+  close(durationSec: number): void {
+    this.target = 0;
+    this.rate = 1 / Math.max(1e-3, durationSec);
+  }
+
+  snap(open: boolean): void {
+    this.amount = this.target = open ? 1 : 0;
+    this.apply(0);
+  }
+
+  update(dt: number, timeSec: number): void {
+    const step = this.rate * dt;
+    this.amount = this.target > this.amount ? Math.min(this.target, this.amount + step) : Math.max(this.target, this.amount - step);
+    this.apply(timeSec);
+  }
+
+  private apply(timeSec: number): void {
+    const eased = this.amount * this.amount * (3 - 2 * this.amount);
+    this.leafPivots.forEach((pivot, i) => {
+      pivot.rotation.z = (i === 0 ? 1 : -1) * eased * (Math.PI / 2) * 0.96;
+    });
+    if (this.shutter) this.shutter.position.y = this.shutterBaseY + eased * this.shutterTravel;
+    if (this.ledMaterial) {
+      const moving = this.amount > 0 && this.amount < 1;
+      this.ledMaterial.emissiveIntensity = this.amount > 0 ? (moving ? 1.2 + Math.sin(timeSec * 18) * 0.8 : 2.2) : 0.35;
+    }
+  }
+
+  private get shutterBaseY(): number {
+    return this.shutter?.userData.baseY ?? 0;
+  }
+}
+
+export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus): HangarStructure {
+  const cfg = ctx.config;
+  const d = cfg.hangarDimensions;
+  const L = cfg.layout;
+  const m = ctx.materials;
+  const halfW = d.widthMeters / 2;
+  const halfL = d.lengthMeters / 2;
+  const H = d.ceilingHeightMeters;
+  const t = d.wallThicknessMeters;
+  const roofT = d.roofThicknessMeters;
+  const catY = d.catwalkHeightMeters;
+  const cw = d.catwalkWidthMeters;
+
+  // ───────── 바닥 (물리는 통짜 슬래브, 메시는 해치 구멍을 비운 4조각) ─────────
+  fixedBox(ctx, [2 * halfW + 2 * t, 0.6, 2 * halfL + 2 * t], [0, -0.3, 0]);
+  const hx = L.droneHatch.position[0];
+  const hz = L.droneHatch.position[2];
+  const hs = L.droneHatch.sizeMeters;
+  if (ctx.visuals) {
+    const floorPiece = (x0: number, x1: number, z0: number, z1: number) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.2, z1 - z0), m.structure);
+      mesh.position.set((x0 + x1) / 2, -0.1, (z0 + z1) / 2);
+      mesh.name = 'HangarFloor';
+      ctx.root.add(mesh);
+    };
+    floorPiece(-halfW, hx - hs / 2, -halfL, halfL);
+    floorPiece(hx + hs / 2, halfW, -halfL, halfL);
+    floorPiece(hx - hs / 2, hx + hs / 2, -halfL, hz - hs / 2);
+    floorPiece(hx - hs / 2, hx + hs / 2, hz + hs / 2, halfL);
+    // 바닥 철판 이음선 (격자감)
+    const seam = new THREE.MeshStandardMaterial({ color: '#202328', roughness: 0.7, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1 });
+    for (let x = -halfW + 3; x < halfW; x += 3) floorLine(ctx, x, 0, 0.03, 2 * halfL, seam);
+    for (let z = -halfL + 3; z < halfL; z += 3) floorLine(ctx, 0, z, 2 * halfW, 0.03, seam);
+    // 보행 통로 안전선 (#EAB308): 중앙 도크 구역 · 입구 작업 구역 · 양쪽 공방 구역
+    floorFrame(ctx, 0, (L.exosuitDock.position[2] + L.titanDock.position[2]) / 2, L.titanDock.widthMeters + 2.4, L.titanDock.position[2] - L.exosuitDock.position[2] + L.titanDock.depthMeters + 4.4);
+    floorFrame(ctx, 0, -halfL + 3.2, 2 * halfW - 2, 5.6);
+    floorFrame(ctx, L.workshopRight.x - 0.6, 0, 5.2, 16.4);
+    floorFrame(ctx, L.workshopLeft.x + 0.4, L.workshopLeft.benchZ, 5.2, 6.4);
+  }
+
+  // ───────── 벽 4면 + 지붕 (안쪽 = 산업 철판, 바깥쪽 = 콘크리트) ─────────
+  // BoxGeometry 면 순서: +x, −x, +y, −y, +z, −z
+  const s = m.structure;
+  const c = m.concrete;
+  box(ctx, [2 * halfW + 2 * t, H, t], [0, H / 2, -halfL - t / 2], { material: [c, c, c, c, s, c], name: 'EntranceWall' });
+  box(ctx, [2 * halfW + 2 * t, H, t], [0, H / 2, halfL + t / 2], { material: [c, c, c, c, c, s], name: 'BackWall' });
+  box(ctx, [t, H, 2 * halfL], [-halfW - t / 2, H / 2, 0], { material: [s, c, c, c, c, c], name: 'LeftWall' });
+  box(ctx, [t, H, 2 * halfL], [halfW + t / 2, H / 2, 0], { material: [c, s, c, c, c, c], name: 'RightWall' });
+  box(ctx, [2 * halfW + 2 * t, roofT, 2 * halfL + 2 * t], [0, H + roofT / 2, 0], { material: [c, c, c, s, c, c], name: 'Roof' });
+
+  // 벽 기둥 리브 (5m 간격) — 수직 스케일을 읽게 한다
+  for (let z = -halfL + 5; z < halfL; z += 5) {
+    for (const side of [-1, 1]) box(ctx, [0.35, H, 0.5], [side * (halfW - 0.175), H / 2, z], { material: m.darkSteel });
+  }
+  for (let x = -halfW + 4; x < halfW; x += 4) {
+    if (Math.abs(x) < L.giantBlastDoor.widthMeters / 2 + 0.8) continue;
+    box(ctx, [0.5, H, 0.35], [x, H / 2, -halfL + 0.175], { material: m.darkSteel });
+    box(ctx, [0.5, H, 0.35], [x, H / 2, halfL - 0.175], { material: m.darkSteel });
+  }
+
+  // 천장 LED 패널 (#F0F8FF)
+  if (ctx.visuals) {
+    for (const x of [-7, 0, 7]) {
+      for (let z = -12; z <= 12; z += 6) box(ctx, [2.6, 0.08, 0.5], [x, H - 0.1, z], { material: m.coldLed, collider: 'none' });
+    }
+  }
+  const workLights: THREE.PointLight[] = [];
+  if (ctx.visuals) {
+    for (const [x, z] of [[-6.5, -8], [6.5, -8], [-6.5, 7], [6.5, 7]] as const) {
+      const light = new THREE.PointLight(PALETTE.coldWhite, cfg.lighting.workLightIntensity, 30, 1.6);
+      light.position.set(x, H - 2.2, z);
+      light.name = 'HangarWorkLight';
+      ctx.root.add(light);
+      workLights.push(light);
+    }
+  }
+
+  // ───────── 2층 철제 캣워크 (좌·우·뒤 U자) + 난간 ─────────
+  const deckT = 0.14;
+  const deckY = catY - deckT / 2;
+  box(ctx, [cw, deckT, 2 * halfL], [-halfW + cw / 2, deckY, 0], { material: m.grate, name: 'CatwalkLeft' });
+  box(ctx, [cw, deckT, 2 * halfL], [halfW - cw / 2, deckY, 0], { material: m.grate, name: 'CatwalkRight' });
+  box(ctx, [2 * halfW - 2 * cw, deckT, cw], [0, deckY, halfL - cw / 2], { material: m.grate, name: 'CatwalkBack' });
+  // 지지 기둥 (안쪽 가장자리, 6m 간격)
+  for (let z = -halfL + 3; z < halfL - cw; z += 6) {
+    for (const side of [-1, 1]) box(ctx, [0.2, catY - deckT, 0.2], [side * (halfW - cw + 0.15), (catY - deckT) / 2, z], { material: m.steel });
+  }
+  for (const x of [-6, 6]) box(ctx, [0.2, catY - deckT, 0.2], [x, (catY - deckT) / 2, halfL - cw + 0.15], { material: m.steel });
+
+  // 계단 (뒤 캣워크로 오르는 벽면 계단)
+  const riserCount = Math.round(catY / d.stairRiserMeters);
+  const riser = catY / riserCount;
+  const tread = d.stairTreadMeters;
+  const sw = d.stairWidthMeters;
+  const sz = L.backStair.z;
+  const sx0 = L.backStair.startX;
+  for (let i = 1; i <= riserCount; i++) {
+    const top = i * riser;
+    box(ctx, [tread, top, sw], [sx0 + (i - 0.5) * tread, top / 2, sz], { material: i % 2 === 0 ? m.grate : m.steel, name: 'StairStep' });
+    if (ctx.visuals) box(ctx, [tread, 0.02, 0.08], [sx0 + (i - 0.5) * tread, top + 0.011, sz - sw / 2 + 0.06], { material: m.stripe, collider: 'none' });
+  }
+  const stairTopX = sx0 + riserCount * tread;
+  const landingLen = sw;
+  box(ctx, [landingLen, catY, sw], [stairTopX + landingLen / 2, catY / 2, sz], { material: m.grate, name: 'StairLanding' });
+  // 계단 바깥 난간 (경사)
+  const railH = d.railingHeightMeters;
+  const stairRailFrom = new THREE.Vector3(sx0, railH, sz - sw / 2);
+  const stairRailTo = new THREE.Vector3(stairTopX, catY + railH, sz - sw / 2);
+  strut(ctx, stairRailFrom, stairRailTo, 0.03, m.stripe);
+  for (let i = 0; i <= riserCount; i += 4) {
+    const x = sx0 + i * tread;
+    strut(ctx, { x, y: i * riser, z: sz - sw / 2 }, { x, y: i * riser + railH, z: sz - sw / 2 }, 0.025, m.steel);
+  }
+  {
+    const len = stairRailFrom.distanceTo(stairRailTo);
+    const angle = Math.atan2(catY, stairTopX - sx0);
+    fixedBox(ctx, [len, 0.9, 0.06], [(sx0 + stairTopX) / 2, (catY) / 2 + railH - 0.45, sz - sw / 2 - 0.03], new THREE.Euler(0, 0, angle));
+  }
+
+  // 캣워크 난간 (안쪽 가장자리) — 계단 착지 구간은 비운다
+  const railing = (x0: number, z0: number, x1: number, z1: number) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    if (len < 0.05) return;
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    const rotY = Math.atan2(-(z1 - z0), x1 - x0);
+    fixedBox(ctx, [len, railH, 0.06], [cx, catY + railH / 2, cz], new THREE.Euler(0, rotY, 0));
+    if (!ctx.visuals) return;
+    for (const y of [railH, railH * 0.5]) {
+      strut(ctx, { x: x0, y: catY + y, z: z0 }, { x: x1, y: catY + y, z: z1 }, 0.028, y === railH ? m.stripe : m.steel);
+    }
+    const posts = Math.max(1, Math.round(len / 1.5));
+    for (let i = 0; i <= posts; i++) {
+      const u = i / posts;
+      const x = x0 + (x1 - x0) * u;
+      const z = z0 + (z1 - z0) * u;
+      strut(ctx, { x, y: catY, z }, { x, y: catY + railH, z }, 0.03, m.steel);
+    }
+  };
+  const inX = halfW - cw;
+  const inZ = halfL - cw;
+  railing(-inX, -halfL + 0.05, -inX, inZ);
+  railing(inX, -halfL + 0.05, inX, inZ);
+  const gapFrom = stairTopX - tread;
+  const gapTo = stairTopX + landingLen;
+  railing(-inX, inZ, gapFrom, inZ);
+  railing(gapTo, inZ, inX, inZ);
+  // 계단 착지 바깥쪽 난간
+  railing(stairTopX, sz - sw / 2, gapTo, sz - sw / 2);
+  railing(gapTo, sz - sw / 2, gapTo, inZ);
+
+  // ───────── 천장 갠트리 크레인 ─────────
+  const railY = d.craneRailHeightMeters;
+  let trolley: THREE.Object3D | null = null;
+  let hook: THREE.Object3D | null = null;
+  let cables: THREE.Mesh[] = [];
+  const bridgeZ = L.gantryBridgeZ;
+  if (ctx.visuals) {
+    for (const side of [-1, 1]) {
+      box(ctx, [0.45, 0.55, 2 * halfL], [side * (halfW - 0.6), railY, 0], { material: m.darkSteel, collider: 'none', name: 'CraneRail' });
+      for (let z = -halfL + 2.5; z < halfL; z += 5) box(ctx, [0.9, 0.25, 0.25], [side * (halfW - 0.45), railY - 0.4, z], { material: m.steel, collider: 'none' });
+    }
+    const bridge = new THREE.Group();
+    bridge.name = 'GantryCraneBridge';
+    bridge.position.set(0, 0, bridgeZ);
+    ctx.root.add(bridge);
+    for (const dz of [-0.5, 0.5]) box(ctx, [2 * halfW - 1.2, 0.75, 0.32], [0, railY + 0.65, dz], { material: m.stripe, collider: 'none', parent: bridge });
+    for (const side of [-1, 1]) box(ctx, [0.7, 0.6, 1.9], [side * (halfW - 0.6), railY + 0.55, 0], { material: m.darkSteel, collider: 'none', parent: bridge });
+    trolley = new THREE.Group();
+    trolley.name = 'GantryTrolley';
+    trolley.position.set(0, railY + 0.35, 0);
+    bridge.add(trolley);
+    box(ctx, [1.5, 0.6, 1.5], [0, 0, 0], { material: m.darkSteel, collider: 'none', parent: trolley });
+    box(ctx, [0.7, 0.5, 0.7], [0, -0.45, 0], { material: m.steel, collider: 'none', parent: trolley });
+    hook = new THREE.Group();
+    hook.position.set(0, -4.2, 0);
+    trolley.add(hook);
+    box(ctx, [0.7, 0.9, 0.45], [0, 0, 0], { material: m.hazard, collider: 'none', parent: hook });
+    const hookMesh = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.07, 8, 16, Math.PI * 1.4), m.steel);
+    hookMesh.position.set(0, -0.75, 0);
+    hookMesh.rotation.z = Math.PI * 0.8;
+    hook.add(hookMesh);
+    cables = [-0.2, 0.2].map((x) => {
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 6), m.darkSteel);
+      cable.position.set(x, 0, 0);
+      trolley!.add(cable);
+      return cable;
+    });
+  }
+
+  // ───────── 입구 벽: 초대형 경계선 방폭문 (3단계, 8 × 9m) ─────────
+  const gd = L.giantBlastDoor;
+  const doorZ = -halfL + 0.2;
+  box(ctx, [gd.widthMeters, gd.heightMeters, 0.36], [0, gd.heightMeters / 2, doorZ], { material: m.steel, name: 'GiantBlastDoor' });
+  if (ctx.visuals) {
+    const frame = 0.45;
+    box(ctx, [gd.widthMeters + 2 * frame, frame, 0.46], [0, gd.heightMeters + frame / 2, doorZ], { material: m.hazard, collider: 'none' });
+    for (const side of [-1, 1]) box(ctx, [frame, gd.heightMeters, 0.46], [side * (gd.widthMeters / 2 + frame / 2), gd.heightMeters / 2, doorZ], { material: m.hazard, collider: 'none' });
+    // 문 분할선 + 대각 보강재
+    box(ctx, [0.08, gd.heightMeters, 0.4], [0, gd.heightMeters / 2, doorZ + 0.02], { material: m.darkSteel, collider: 'none' });
+    for (let y = 1.5; y < gd.heightMeters; y += 2.2) box(ctx, [gd.widthMeters - 0.3, 0.16, 0.4], [0, y, doorZ + 0.02], { material: m.darkSteel, collider: 'none' });
+    for (const side of [-1, 1]) {
+      const led = box(ctx, [0.3, 0.3, 0.1], [side * (gd.widthMeters / 2 - 0.4), gd.heightMeters - 0.45, doorZ + 0.24], { material: m.lockedLed, collider: 'none' }).mesh;
+      if (led) led.name = 'GiantDoorLockLed';
+    }
+    signPanel(ctx, [
+      { text: 'LOCKED — TITAN-CLASS EXIT', color: PALETTE.locked, size: 0.32 },
+      { text: '3단계 경계선 방폭문', color: '#F0F8FF', size: 0.22 },
+    ], 4.4, 0.9, [0, gd.heightMeters + 1.3, -halfL + 0.06], 0, { border: PALETTE.locked, emissive: 0.8 });
+  }
+
+  // 외벽 쪽: 같은 방폭문 바깥면 + 하단 중앙 드론 셔터 (외부 출격 해치 바로 뒤)
+  const outerZ = -halfL - t;
+  let shutter: THREE.Object3D | null = null;
+  const os = L.outerShutter;
+  if (ctx.visuals) {
+    box(ctx, [gd.widthMeters, gd.heightMeters, 0.2], [0, gd.heightMeters / 2, outerZ - 0.1], { material: m.steel, collider: 'none', name: 'GiantBlastDoorOuter' });
+    for (const side of [-1, 1]) box(ctx, [0.45, gd.heightMeters, 0.3], [side * (gd.widthMeters / 2 + 0.22), gd.heightMeters / 2, outerZ - 0.15], { material: m.hazard, collider: 'none' });
+    box(ctx, [gd.widthMeters + 0.9, 0.45, 0.3], [0, gd.heightMeters + 0.22, outerZ - 0.15], { material: m.hazard, collider: 'none' });
+    // 셔터 뒤 승강 챔버 출구 (어두운 공동)
+    box(ctx, [os.widthMeters, os.heightMeters, 0.05], [0, os.heightMeters / 2, outerZ - 0.21], { material: m.rubber, collider: 'none' });
+    box(ctx, [os.widthMeters + 0.3, 0.12, 0.25], [0, os.heightMeters + 0.06, outerZ - 0.3], { material: m.cyanLed, collider: 'none' });
+    shutter = new THREE.Group();
+    shutter.name = 'DroneOuterShutter';
+    shutter.position.set(0, 0, outerZ - 0.3);
+    shutter.userData.baseY = 0;
+    ctx.root.add(shutter);
+    box(ctx, [os.widthMeters, os.heightMeters, 0.12], [0, os.heightMeters / 2, 0], { material: m.hazard, collider: 'none', parent: shutter });
+    signPanel(ctx, [{ text: 'VB-01', color: '#F0F8FF', size: 0.55 }, { text: 'VOLCANO BUNKER', color: PALETTE.stripe, size: 0.25 }], 5.2, 1.6, [0, gd.heightMeters + 2.4, outerZ - 0.02], Math.PI, { background: '#2B2F36', emissive: 0.25 });
+  }
+
+  // ───────── 좌측 2층 에어락 방폭문 (2단계 인간 중형) ─────────
+  const ad = L.airlockDoor;
+  const airlockCollider = box(ctx, [0.3, ad.heightMeters, ad.widthMeters], [-halfW + 0.15, catY + ad.heightMeters / 2, ad.z], { material: m.steel, collider: 'fixture', name: 'AirlockBlastDoor' }).collider!;
+  if (ctx.visuals) {
+    box(ctx, [0.36, 0.3, ad.widthMeters + 0.6], [-halfW + 0.18, catY + ad.heightMeters + 0.15, ad.z], { material: m.hazard, collider: 'none' });
+    for (const side of [-1, 1]) box(ctx, [0.36, ad.heightMeters, 0.3], [-halfW + 0.18, catY + ad.heightMeters / 2, ad.z + side * (ad.widthMeters / 2 + 0.15)], { material: m.hazard, collider: 'none' });
+    // 원형 압력 바퀴 + 잠금 LED 띠
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 24), m.darkSteel);
+    wheel.position.set(-halfW + 0.36, catY + ad.heightMeters * 0.5, ad.z);
+    wheel.rotation.y = Math.PI / 2;
+    ctx.root.add(wheel);
+    box(ctx, [0.08, 0.12, ad.widthMeters], [-halfW + 0.34, catY + ad.heightMeters - 0.2, ad.z], { material: m.lockedLed, collider: 'none', name: 'AirlockLockLed' });
+    signPanel(ctx, [
+      { text: 'LOCKED — EXOSUIT REQUIRED', color: PALETTE.locked, size: 0.3 },
+      { text: '2단계 에어락 · 엑소슈트 탑승 후 개방', color: '#F0F8FF', size: 0.2 },
+    ], 3.0, 0.72, [-halfW + 0.33, catY + ad.heightMeters + 0.75, ad.z], Math.PI / 2, { border: PALETTE.locked, emissive: 0.85 });
+  }
+  const airlock: IInteractable = {
+    diegeticPromptText: '[E] 에어락 방폭문 — LOCKED · EXOSUIT REQUIRED',
+    canInteract: true,
+    onFocusEnter: () => undefined,
+    onFocusExit: () => undefined,
+    interact: (_c: InteractionContext) => bus.publish('BunkerNotice', { text: '에어락 잠김 — 엑소슈트를 완성해 탑승해야 열립니다', tone: 'warn' }),
+  };
+  ctx.registerInteractable(airlockCollider, airlock);
+
+  // ───────── 바닥 드론 회수 해치 + 승강 챔버 ─────────
+  const leafPivots: THREE.Object3D[] = [];
+  let hatchLed: THREE.MeshStandardMaterial | null = null;
+  if (ctx.visuals) {
+    const depth = L.droneHatch.liftDepthMeters;
+    // 승강 챔버 (바닥 아래 공동)
+    for (const [w, dd, x, z] of [[hs, 0.1, hx, hz - hs / 2], [hs, 0.1, hx, hz + hs / 2], [0.1, hs, hx - hs / 2, hz], [0.1, hs, hx + hs / 2, hz]] as const) {
+      box(ctx, [w, depth, dd], [x, -depth / 2, z], { material: m.darkSteel, collider: 'none' });
+    }
+    box(ctx, [hs - 0.1, 0.1, hs - 0.1], [hx, -depth + 0.05, hz], { material: m.grate, collider: 'none', name: 'DroneLiftPlatform' });
+    hatchLed = m.cyanLed.clone();
+    for (const [w, dd, x, z] of [[hs + 0.3, 0.08, hx, hz - hs / 2 - 0.15], [hs + 0.3, 0.08, hx, hz + hs / 2 + 0.15], [0.08, hs + 0.3, hx - hs / 2 - 0.15, hz], [0.08, hs + 0.3, hx + hs / 2 + 0.15, hz]] as const) {
+      box(ctx, [w, 0.03, dd], [x, 0.015, z], { material: hatchLed, collider: 'none' });
+    }
+    floorFrame(ctx, hx, hz, hs + 0.8, hs + 0.8, 0.22, m.hazard);
+    for (const side of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(hx + side * (hs / 2), -0.03, hz);
+      pivot.name = 'DroneHatchLeafPivot';
+      ctx.root.add(pivot);
+      box(ctx, [hs / 2, 0.06, hs], [-side * (hs / 4), 0, 0], { material: m.hazard, collider: 'none', parent: pivot });
+      leafPivots.push(pivot);
+    }
+    signPanel(ctx, [{ text: 'DRONE LIFT', color: PALETTE.cyan, size: 0.4 }, { text: '드론 회수 해치', color: '#F0F8FF', size: 0.3 }], 1.2, 0.4, [hx + hs / 2 + 0.6, 0.012, hz], 0, { emissive: 0.5 })?.rotateX(-Math.PI / 2);
+  }
+  // 해치 모서리 볼라드 (사람이 해치 위로 바로 걸어 들지 않게)
+  for (const sx of [-1, 1]) for (const szz of [-1, 1]) box(ctx, [0.16, 0.9, 0.16], [hx + sx * (hs / 2 + 0.5), 0.45, hz + szz * (hs / 2 + 0.5)], { material: m.stripe });
+  const hatch = new HangarHatchAnimator(leafPivots, shutter, os.heightMeters * 0.96, hatchLed);
+  hatch.snap(false);
+
+  return {
+    hatch,
+    workLights,
+    airlock,
+    stair: { steps: riserCount, riser, topX: stairTopX, z: sz },
+    update: (dt, timeSec) => {
+      hatch.update(dt, timeSec);
+      if (trolley && hook) {
+        // 크레인 트롤리가 천천히 레일을 오가며, 훅은 조금씩 오르내린다 (살아 있는 시설감)
+        trolley.position.x = Math.sin(timeSec * 0.11) * (halfW - 3);
+        const drop = 4.2 + Math.sin(timeSec * 0.23) * 0.6;
+        hook.position.y += (-drop - hook.position.y) * evaluateDampingAlpha(2, dt);
+        for (const cable of cables) {
+          cable.scale.y = -hook.position.y;
+          cable.position.y = hook.position.y / 2;
+        }
+      }
+    },
+  };
+}

@@ -73,6 +73,11 @@ export class DesktopInput {
     return document.pointerLockElement === this.canvas;
   }
 
+  /** 지금 눌려 있는 키인가 (예: ShiftLeft 달리기). 포인터 잠금이 풀리면 모두 떼어진 것으로 본다. */
+  isKeyDown(code: string): boolean {
+    return this.pressed.has(code);
+  }
+
   requestLock(): void {
     if (!this.isLocked) void this.canvas.requestPointerLock();
   }

@@ -10,6 +10,12 @@ export const CollisionLayer = {
   Shard: 1 << 3,
   /** Step 4: 귀환 해치 같은 센서(통과형 트리거). 드론하고만 교차를 감지한다. */
   Trigger: 1 << 4,
+  /** Step 5: 벙커 인간 캡슐 (1.8m). */
+  Human: 1 << 5,
+  /** Step 5: 회수함 바구니·석화 파츠 같은 운반 물체 (동적 강체). */
+  CarryProp: 1 << 6,
+  /** Step 5: 시선 상호작용 대상 표시 비트 (콘솔·레버·운반 물체·받침대). 충돌이 아니라 질의용이다. */
+  Interactable: 1 << 7,
 } as const;
 
 export type CollisionLayer = (typeof CollisionLayer)[keyof typeof CollisionLayer];
@@ -34,7 +40,7 @@ export function groupsInteract(a: number, b: number): boolean {
 const L = CollisionLayer;
 
 /** 지면·벙커·단차 등 정적 지형. */
-export const GROUPS_WORLD = interactionGroups(L.World, L.Drone | L.BreakableNode | L.Shard);
+export const GROUPS_WORLD = interactionGroups(L.World, L.Drone | L.BreakableNode | L.Shard | L.Human | L.CarryProp);
 /** 드론 캡슐: 지형·파괴 노드와만 부딪힌다 (파편 통과). */
 export const GROUPS_DRONE = interactionGroups(L.Drone, L.World | L.BreakableNode | L.Trigger);
 /** 센서 트리거 (귀환 해치): 드론과만 교차. 지면·조준 질의(QUERY_*)에는 잡히지 않는다. */
@@ -43,6 +49,16 @@ export const GROUPS_TRIGGER = interactionGroups(L.Trigger, L.Drone);
 export const GROUPS_BREAKABLE_NODE = interactionGroups(L.BreakableNode, L.World | L.Drone | L.Shard);
 /** 파쇄 파편: 지형·노드·다른 파편과만 부딪힌다. */
 export const GROUPS_SHARD = interactionGroups(L.Shard, L.World | L.BreakableNode | L.Shard);
+/** Step 5: 벙커 인간 캡슐 — 구조물과 운반 물체에 막힌다 (드론·센서와는 무관). */
+export const GROUPS_HUMAN = interactionGroups(L.Human, L.World | L.CarryProp);
+/** Step 5: 상호작용 가능한 고정 설비 (콘솔·레버·복원대): 벽처럼 막고 시선 질의에도 잡힌다. */
+export const GROUPS_INTERACTABLE_FIXTURE = interactionGroups(L.World | L.Interactable, L.Drone | L.BreakableNode | L.Shard | L.Human | L.CarryProp);
+/** Step 5: 운반 물체 (동적 강체): 구조물·다른 운반 물체·인간과 부딪히고 시선 질의에 잡힌다. */
+export const GROUPS_CARRY_PROP = interactionGroups(L.CarryProp | L.Interactable, L.World | L.CarryProp | L.Human);
+/** Step 5: 인간 시선 질의 — 벽에 가린 대상은 못 잡도록 구조물과 상호작용 대상을 함께 맞힌다. */
+export const QUERY_HUMAN_SIGHT = interactionGroups(0xffff, L.World | L.Interactable | L.CarryProp);
+/** Step 5: 운반 물체 내려놓기 바닥 탐색 (구조물 + 다른 운반 물체 위). */
+export const QUERY_DROP_SURFACE = interactionGroups(0xffff, L.World | L.CarryProp);
 /** 질의용: 지형만 / 노드만 / 지형+노드. */
 export const QUERY_WORLD_ONLY = interactionGroups(0xffff, L.World);
 export const QUERY_NODES_ONLY = interactionGroups(0xffff, L.BreakableNode);

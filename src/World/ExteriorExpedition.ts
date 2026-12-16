@@ -50,6 +50,8 @@ export interface ExteriorExpeditionOptions {
   readonly effectAt: (upgradeId: string) => number;
   readonly audio?: () => ExpeditionAudioSink | null;
   readonly onReturnedToBunker?: () => void;
+  /** Step 5: BUNKER_FPS 전환 직전 핸드오프 (콘솔 링크 컨트롤러). */
+  readonly handoffToBunker?: (kind: 'normal' | 'emergency') => void;
   /** false면 메시 없이 물리·로직만 (Node 검증기). */
   readonly visuals?: boolean;
 }
@@ -116,6 +118,7 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     clearLooseOres: () => o.kit.ores.clear(),
     setToolEnabled,
     audio: o.audio,
+    handoffToBunker: (report) => o.handoffToBunker?.(report.kind),
     onReturnedToBunker: () => o.onReturnedToBunker?.(),
   });
   root.add(returns.root);

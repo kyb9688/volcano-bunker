@@ -31,7 +31,8 @@ export function terrainGrid(config: ExteriorZonesConfig): TerrainGrid {
   const maxHalf = Math.max(...config.zones.map((z) => z.halfWidthMeters));
   const half = Math.ceil(maxHalf + 4);
   const minZ = Math.floor(config.terrain.backWallZ - 3);
-  const maxZ = Math.ceil(config.terrain.rearBoundaryZ + 3);
+  // Step 5: 지형은 격납고 입구 벽(rearBoundaryZ)에서 끝난다 (격납고 바닥 슬래브와 겹치지 않게)
+  const maxZ = Math.ceil(config.terrain.rearBoundaryZ);
   return {
     minX: -half,
     maxX: half,
@@ -82,6 +83,8 @@ export interface WallSegment {
   readonly halfZ: number;
   readonly height: number;
   readonly kind: 'ashRidge' | 'basalt';
+  /** 끝 덩어리가 상자 밖으로 삐져나오지 않게 한다 (격납고 외벽과 맞닿는 둔덕). */
+  readonly flushEnds?: boolean;
 }
 
 /**
@@ -122,7 +125,21 @@ export function buildBoundaryWalls(config: ExteriorZonesConfig): WallSegment[] {
   const widest = Math.max(...zones.map((z) => z.halfWidthMeters));
   const firstHalf = zones[0].halfWidthMeters;
   walls.push({ id: 'BackWall', centerX: 0, centerZ: t.backWallZ - thick, halfX: widest + 2 * thick, halfZ: thick, height: t.ridgeHeightMeters * 1.6, kind: 'basalt' });
-  walls.push({ id: 'RearWall', centerX: 0, centerZ: t.rearBoundaryZ + thick, halfX: firstHalf + 2 * thick, halfZ: thick, height: t.ridgeHeightMeters, kind: 'ashRidge' });
+  // Step 5: 가운데는 격납고 입구 벽이 막으므로, 뒤 경계 둔덕은 격납고 외곽 양옆만 채운다
+  const inner = t.bunkerFootprintHalfWidthMeters;
+  const outer = firstHalf + 2 * thick;
+  for (const side of [-1, 1]) {
+    walls.push({
+      id: `RearWall_${side < 0 ? 'W' : 'E'}`,
+      centerX: side * (inner + outer) / 2,
+      centerZ: t.rearBoundaryZ + thick,
+      halfX: (outer - inner) / 2,
+      halfZ: thick,
+      height: t.ridgeHeightMeters,
+      kind: 'ashRidge',
+      flushEnds: true,
+    });
+  }
   return walls;
 }
 

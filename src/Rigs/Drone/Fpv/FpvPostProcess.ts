@@ -12,6 +12,7 @@ import type { FpvEffectState } from './FpvEffectState.ts';
  * - 렌즈 비네팅 + 은은한 수평 스캔라인 + 미세 그레인
  * - uHeat(열기 구역) / uWarning(게이지 20% 이하): 테두리 주황 맥동 글로우 + 아지랑이 UV 사인파 변위
  * - Step 4: uStatic(긴급 회수 신호 두절 찢김·노이즈) · uBlackout(암전) · uWash(제염 세척) · uFrost(냉각제 청록 성에)
+ * - Step 5: uSyncGlitch(콘솔 링크 동기화: 수평 동기 롤 + 띠 찢김 + RGB 분리, 1 → 0으로 안정)
  */
 const FpvFeedShader = {
   name: 'FpvFeedShader',
@@ -32,6 +33,7 @@ const FpvFeedShader = {
     uWash: { value: 0 },
     uFrost: { value: 0 },
     uFrostColor: { value: new THREE.Color() },
+    uSyncGlitch: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -57,6 +59,7 @@ const FpvFeedShader = {
     uniform float uWash;
     uniform float uFrost;
     uniform vec3 uFrostColor;
+    uniform float uSyncGlitch;
     varying vec2 vUv;
 
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -77,11 +80,21 @@ const FpvFeedShader = {
       float band = floor(vUv.y * 64.0);
       float tear = hash(vec2(band, floor(uTime * 24.0))) - 0.5;
       offset.x += tear * 0.09 * uStatic * step(0.55, hash(vec2(band * 1.7, floor(uTime * 12.0))));
-      vec3 color = texture2D(tDiffuse, vUv + offset).rgb;
+      // 링크 동기화: 화면 전체가 세로로 롤링하고, 굵은 띠가 좌우로 크게 어긋난다
+      float sync = uSyncGlitch * uSyncGlitch;
+      vec2 syncUv = vUv;
+      syncUv.y = fract(syncUv.y + sync * (0.35 * fract(uTime * 3.1) + 0.05 * sin(uTime * 40.0)));
+      float syncBand = floor(syncUv.y * 18.0);
+      offset.x += (hash(vec2(syncBand, floor(uTime * 30.0))) - 0.5) * 0.22 * sync;
+      vec2 sampleUv = syncUv + offset;
+      vec3 color = texture2D(tDiffuse, sampleUv).rgb;
+      float split = 0.012 * uSyncGlitch;
+      color.r = mix(color.r, texture2D(tDiffuse, sampleUv + vec2(split, 0.0)).r, step(0.001, uSyncGlitch));
+      color.b = mix(color.b, texture2D(tDiffuse, sampleUv - vec2(split, 0.0)).b, step(0.001, uSyncGlitch));
 
       // 열기 상태에서 테두리 색수차 (값싼 렌즈 열변형 느낌)
       float ca = 0.0025 * hot * edge;
-      color.r = mix(color.r, texture2D(tDiffuse, vUv + offset + centered * ca).r, hot);
+      color.r = mix(color.r, texture2D(tDiffuse, sampleUv + centered * ca).r, hot);
 
       // 스캔라인 (밝기만 살짝 깎는다)
       float scan = 0.5 + 0.5 * sin(vUv.y * uResolution.y * uScanlineDensity * 3.14159265);
@@ -94,7 +107,7 @@ const FpvFeedShader = {
 
       // 신호 두절 백색 노이즈
       float snow = hash(vUv * uResolution * 0.5 + fract(uTime * 53.0));
-      color = mix(color, vec3(snow), clamp(uStatic * 0.6, 0.0, 0.85));
+      color = mix(color, vec3(snow), clamp(uStatic * 0.6 + uSyncGlitch * 0.45, 0.0, 0.85));
 
       // 렌즈 비네팅
       float vignette = smoothstep(1.15, 0.45, radial);
@@ -164,6 +177,18 @@ export class FpvPostProcess {
     this.composer.addPass(this.feedPass);
   }
 
+  /**
+   * FPV 피드 셰이더 켜기/끄기. 벙커 인간 시점에서는 끈다 (드론 열기·스캔라인이 벙커에 남지 않게).
+   * 끄면 EffectComposer가 마지막 활성 패스(OutputPass)를 화면 출력으로 바꾼다.
+   */
+  setFeedEnabled(enabled: boolean): void {
+    this.feedPass.enabled = enabled;
+  }
+
+  get feedEnabled(): boolean {
+    return this.feedPass.enabled;
+  }
+
   setSize(width: number, height: number, pixelRatio: number): void {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
@@ -181,6 +206,7 @@ export class FpvPostProcess {
     u.uBlackout.value = o.blackout;
     u.uWash.value = o.wash;
     u.uFrost.value = o.frost;
+    u.uSyncGlitch.value = o.syncGlitch;
     this.composer.render(dt);
   }
 

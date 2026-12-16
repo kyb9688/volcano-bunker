@@ -1,0 +1,160 @@
+/**
+ * Step 5 개방형 수직 격납고 벙커 한 벌 조립 (BunkerHangarBuilder).
+ * 원점(BunkerOrigin) = hangarDimensions.bunkerOriginOffset (0, 0, +18): 입구 벽 바깥면이 외부 지형 끝(rearBoundaryZ)에 붙고,
+ * 외벽 드론 셔터가 외부 출격 해치(0, 0, 0) 바로 뒤에 온다.
+ *  1. 입구 벽: 드론 회수 해치·승강 챔버, 물리 회수함, 원격 관제 콘솔, 강화 단말기 프레임, 2층 에어락(잠김), 초대형 방폭문(잠김)
+ *  2. 중앙: 엑소슈트 조립 도크 + 비어 있는 7.5m 타이탄 도크, 2층 캣워크·벽면 계단, 천장 갠트리 크레인
+ *  3. 우측 공방: 설비 받침대 3 + 구리 배선 + 자석 컨베이어 소켓 3
+ *  4. 좌측 공방: 파츠 복원대 베이스 + 작업 스포트라이트
+ * 모든 구조물은 절차적 PBR 메시 + Rapier 고정 콜라이더. visuals=false면 물리만 만든다 (Node 검증기).
+ */
+import * as THREE from 'three';
+import type RAPIER from '@dimforge/rapier3d-compat';
+import type { ICarryReceiver } from '../Core/Contracts/ICarryableItem.ts';
+import type { IInteractable } from '../Core/Contracts/IInteractable.ts';
+import type { GameEventBus } from '../Core/Events/EventBus.ts';
+import { evaluateDampingAlpha } from '../Core/Formulas/Damping.ts';
+import type { BunkerHangarConfig } from '../Data/Configs/BunkerHangarConfig.ts';
+import type { ExosuitPartsConfig } from '../Data/Configs/ExosuitPartsConfig.ts';
+import type { BunkerInventory } from '../Data/Models/BunkerInventory.ts';
+import type { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
+import type { CarryPropContext } from './Carry/CarryProp.ts';
+import { DroneControlConsole } from './Console/DroneControlConsole.ts';
+import { buildHangarDocks } from './Hangar/HangarDocks.ts';
+import type { HangarDocks } from './Hangar/HangarDocks.ts';
+import { createHangarMaterials } from './Hangar/HangarKit.ts';
+import type { HangarBuildContext } from './Hangar/HangarKit.ts';
+import { buildHangarStructure } from './Hangar/HangarStructure.ts';
+import type { HangarStructure } from './Hangar/HangarStructure.ts';
+import { buildHangarWorkshops } from './Hangar/HangarWorkshops.ts';
+import type { HangarWorkshops } from './Hangar/HangarWorkshops.ts';
+import { InteractionRegistry } from './Interaction/InteractionRegistry.ts';
+import { BunkerRecoveryBin } from './Recovery/BunkerRecoveryBin.ts';
+
+export interface BunkerHangarOptions {
+  readonly rapier: typeof RAPIER;
+  readonly world: RAPIER.World;
+  readonly bus: GameEventBus;
+  readonly config: BunkerHangarConfig;
+  readonly parts: PartProgressModel;
+  readonly partsConfig: ExosuitPartsConfig;
+  readonly inventory: BunkerInventory;
+  /** 운반 물체 시각 메시가 붙는 월드 장면 (월드 좌표). */
+  readonly propParent: THREE.Object3D;
+  readonly console: {
+    readonly isHoldingItem: () => boolean;
+    readonly canLink: () => boolean;
+    readonly onLinkRequested: () => void;
+  };
+  readonly deny: () => void;
+  readonly visuals?: boolean;
+}
+
+export interface BunkerHangar {
+  readonly root: THREE.Group;
+  readonly origin: THREE.Vector3;
+  readonly registry: InteractionRegistry;
+  readonly structure: HangarStructure;
+  readonly docks: HangarDocks;
+  readonly workshops: HangarWorkshops;
+  readonly bin: BunkerRecoveryBin;
+  readonly console: DroneControlConsole;
+  readonly colliders: readonly RAPIER.Collider[];
+  /** 0 = 외부 조명, 1 = 벙커 실내 조명 (댐핑된 현재값). */
+  readonly lightingBlend: number;
+  /** 로컬(벙커 원점 기준) → 월드. */
+  toWorld(local: readonly [number, number, number], out?: THREE.Vector3): THREE.Vector3;
+  /** 월드 점이 격납고 실내(벽 안쪽, 바닥~천장)인가. */
+  containsWorldPoint(p: THREE.Vector3Like): boolean;
+  /** 매 렌더 프레임. insideBunker = 인간 리그 활성(실내 조명 목표). */
+  update(dt: number, timeSec: number, insideBunker: boolean): void;
+  /** 메인 장면의 전역 조명 2개를 실내/외부 세기로 섞는다. */
+  bindGlobalLights(hemisphere: THREE.HemisphereLight, sun: THREE.DirectionalLight): void;
+}
+
+export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
+  const cfg = o.config;
+  const visuals = o.visuals ?? true;
+  const off = cfg.hangarDimensions.bunkerOriginOffset;
+  const origin = new THREE.Vector3(off[0], off[1], off[2]);
+  const root = new THREE.Group();
+  root.name = 'BunkerHangar';
+  root.position.copy(origin);
+  const registry = new InteractionRegistry();
+  const colliders: RAPIER.Collider[] = [];
+  const ctx: HangarBuildContext = {
+    rapier: o.rapier,
+    world: o.world,
+    config: cfg,
+    visuals,
+    materials: createHangarMaterials(visuals),
+    origin,
+    root,
+    colliders,
+    registerInteractable: (collider: RAPIER.Collider, target: IInteractable, receiver?: ICarryReceiver) => registry.registerFixture(collider.handle, target, receiver ?? null),
+  };
+
+  const structure = buildHangarStructure(ctx, o.bus);
+  const docks = buildHangarDocks(ctx, { bus: o.bus, parts: o.parts, partsConfig: o.partsConfig, audioDeny: o.deny });
+  const workshops = buildHangarWorkshops(ctx, { bus: o.bus, parts: o.parts, depositToBin: (type, amount) => o.inventory.depositToBin(type, amount) });
+  const propContext: CarryPropContext = { rapier: o.rapier, world: o.world, items: cfg.items, worldParent: o.propParent, visuals };
+  const bin = new BunkerRecoveryBin({ ctx, bus: o.bus, inventory: o.inventory, parts: o.parts, partsConfig: o.partsConfig, registry, propContext });
+  // 모니터 프리뷰: 외부 해치 착륙 패드 위 드론 눈높이에서 화산 쪽(−z)을 본다
+  const consoleUnit = new DroneControlConsole({
+    ctx,
+    bus: o.bus,
+    isHoldingItem: o.console.isHoldingItem,
+    canLink: o.console.canLink,
+    onLinkRequested: o.console.onLinkRequested,
+    onDeny: o.deny,
+    previewEye: new THREE.Vector3(0, 1.1, -1.2),
+    previewTarget: new THREE.Vector3(0, 0.6, -30),
+  });
+
+  const d = cfg.hangarDimensions;
+  const halfW = d.widthMeters / 2;
+  const halfL = d.lengthMeters / 2;
+  let blend = 1;
+  let hemi: THREE.HemisphereLight | null = null;
+  let sunLight: THREE.DirectionalLight | null = null;
+
+  return {
+    root,
+    origin,
+    registry,
+    structure,
+    docks,
+    workshops,
+    bin,
+    console: consoleUnit,
+    colliders,
+    get lightingBlend() {
+      return blend;
+    },
+    toWorld: (local, out = new THREE.Vector3()) => out.set(local[0] + origin.x, local[1] + origin.y, local[2] + origin.z),
+    containsWorldPoint: (p) => {
+      const x = p.x - origin.x;
+      const y = p.y - origin.y;
+      const z = p.z - origin.z;
+      return Math.abs(x) <= halfW && Math.abs(z) <= halfL && y >= -0.5 && y <= d.ceilingHeightMeters;
+    },
+    update: (dt, timeSec, insideBunker) => {
+      structure.update(dt, timeSec);
+      docks.update(dt, timeSec);
+      workshops.update(dt, timeSec);
+      consoleUnit.update(dt, timeSec);
+      bin.syncVisuals();
+      blend += ((insideBunker ? 1 : 0) - blend) * evaluateDampingAlpha(cfg.lighting.lightingBlendLambda, dt);
+      const L = cfg.lighting;
+      if (hemi) hemi.intensity = L.exteriorHemisphereIntensity + (L.bunkerHemisphereIntensity - L.exteriorHemisphereIntensity) * blend;
+      if (sunLight) sunLight.intensity = L.exteriorSunIntensity + (L.bunkerSunIntensity - L.exteriorSunIntensity) * blend;
+      // 실내 작업등은 실내 시점일 때만 켠다 (외부 출격 중에는 렌더 비용 절약)
+      for (const light of structure.workLights) light.intensity = L.workLightIntensity * blend;
+      if (workshops.benchSpot) workshops.benchSpot.intensity = L.benchSpotIntensity * blend;
+    },
+    bindGlobalLights: (h, s) => {
+      hemi = h;
+      sunLight = s;
+    },
+  };
+}

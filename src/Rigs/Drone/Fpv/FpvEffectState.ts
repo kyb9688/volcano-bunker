@@ -52,6 +52,8 @@ export interface FeedSequenceOverrides {
   frost: number;
   /** 1이면 uWarningPulse를 1.0으로 고정 (긴급 회수). */
   forcePulse: number;
+  /** Step 5 콘솔 링크 동기화 글리치 (1 → 0): 수평 동기 롤·찢김·RGB 분리. */
+  syncGlitch: number;
 }
 
 /**
@@ -71,7 +73,7 @@ export class FpvEffectState {
   ambientTarget = 0;
   warningTarget = 0;
   isWarning = false;
-  readonly overrides: FeedSequenceOverrides = { staticAmount: 0, blackout: 0, wash: 0, frost: 0, forcePulse: 0 };
+  readonly overrides: FeedSequenceOverrides = { staticAmount: 0, blackout: 0, wash: 0, frost: 0, forcePulse: 0, syncGlitch: 0 };
 
   private readonly fpv: DroneRigConfig['fpv'];
   private readonly warningRatio: number;

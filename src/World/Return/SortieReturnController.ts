@@ -49,6 +49,8 @@ export interface SortieReturnOptions {
   /** 치즐 사용 가능 여부 (출격 중에만). */
   readonly setToolEnabled: (enabled: boolean) => void;
   readonly audio?: () => ReturnAudioSink | null;
+  /** Step 5: BUNKER_FPS로 바꾸기 직전 (드론 비활성화 → 회수함 스폰 → 인간 활성화). */
+  readonly handoffToBunker?: (report: RecoveryReport) => void;
   /** BUNKER_FPS로 돌아간 뒤 (포인터 잠금 해제 등). */
   readonly onReturnedToBunker?: (report: RecoveryReport) => void;
 }
@@ -266,6 +268,7 @@ export class SortieReturnController {
     this.o.drone.cameraRig.sequenceOffsetY = 0;
     this.sprayMaterial.uniforms.uActive.value = 0;
     this.phaseName = 'idle';
+    this.o.handoffToBunker?.(report);
     this.o.gsm.requestTransition(GameState.BUNKER_FPS, `${report.kind} return complete`);
     this.o.bus.publish('SortieReturn', { kind: report.kind, phase: 'completed' });
     this.o.onReturnedToBunker?.(report);

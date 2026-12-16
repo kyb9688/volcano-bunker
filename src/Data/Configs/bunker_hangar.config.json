@@ -1,0 +1,108 @@
+{
+  "humanRig": {
+    "rigStage": 0,
+    "eyeHeightMeters": 1.8,
+    "collider": {
+      "capsuleHalfHeight": 0.62,
+      "capsuleRadius": 0.32,
+      "maxStepHeight": 0.25,
+      "maxSlopeAngleDeg": 42,
+      "skinOffset": 0.02,
+      "snapToGroundDistance": 0.3,
+      "autostepMinWidth": 0.12
+    },
+    "movement": {
+      "walkSpeed": 4.4,
+      "sprintSpeed": 6.2,
+      "accelLambda": 16.0,
+      "decelLambda": 20.0,
+      "gravity": -19.62
+    },
+    "camera": {
+      "fovDeg": 70,
+      "mouseSensitivity": 0.0022,
+      "minPitchDeg": -78,
+      "maxPitchDeg": 82,
+      "footstepBobFreqHz": 1.85,
+      "footstepBobAmpMeters": 0.018,
+      "stepHeightDampingLambda": 14.0
+    },
+    "interaction": {
+      "reachMeters": 2.4,
+      "raycastRadiusMeters": 0.08,
+      "focusEmissiveBoost": 0.55
+    },
+    "carryAnchor": {
+      "localOffset": [0.0, -0.32, -0.68],
+      "swayPosAmount": 0.018,
+      "swayDampingLambda": 11.0,
+      "pickupLiftDurationSec": 0.28,
+      "dropForwardMeters": 0.95,
+      "dropMinForwardMeters": 0.45
+    }
+  },
+  "hangarDimensions": {
+    "widthMeters": 24.0,
+    "lengthMeters": 30.0,
+    "ceilingHeightMeters": 14.0,
+    "catwalkHeightMeters": 4.6,
+    "bunkerOriginOffset": [0.0, 0.0, 18.0],
+    "wallThicknessMeters": 0.6,
+    "roofThicknessMeters": 0.6,
+    "catwalkWidthMeters": 1.6,
+    "railingHeightMeters": 1.1,
+    "stairRiserMeters": 0.23,
+    "stairTreadMeters": 0.3,
+    "stairWidthMeters": 1.2,
+    "craneRailHeightMeters": 12.4
+  },
+  "consoleTransition": {
+    "zoomDurationSec": 0.65,
+    "syncStaticDurationSec": 0.35,
+    "hatchOpenDurationSec": 0.5,
+    "consoleCameraOffset": [0.0, 0.42, 0.55],
+    "zoomFovDeg": 62
+  },
+  "layout": {
+    "startPose": { "position": [-6.5, 0.0, 13.5], "yawDeg": -21.0, "pitchDeg": 6.0 },
+    "droneHatch": { "position": [0.0, 0.0, -13.4], "sizeMeters": 1.8, "liftDepthMeters": 2.4 },
+    "outerShutter": { "widthMeters": 2.2, "heightMeters": 1.6 },
+    "giantBlastDoor": { "widthMeters": 8.0, "heightMeters": 9.0 },
+    "airlockDoor": { "z": -9.5, "widthMeters": 2.6, "heightMeters": 3.2 },
+    "console": { "position": [-3.6, 0.0, -11.6], "yawDeg": 180.0, "deskHeightMeters": 0.95, "standDistanceMeters": 1.05 },
+    "upgradeTerminal": { "position": [-7.8, 0.0, -14.1] },
+    "recoveryBin": { "position": [3.4, 0.0, -12.4], "sizeMeters": [1.8, 0.75, 1.2], "slotColumns": 3, "slotRows": 2, "layers": 2, "overflowStart": [5.2, 0.0, -13.2], "overflowStepMeters": 0.62, "overflowColumns": 4 },
+    "exosuitDock": { "position": [0.0, 0.0, 2.0], "platformSizeMeters": 4.2, "frameHeightMeters": 2.1, "leverOffset": [2.6, 0.0, -1.9] },
+    "titanDock": { "position": [0.0, 0.0, 9.6], "heightMeters": 7.5, "widthMeters": 8.0, "depthMeters": 4.0 },
+    "workshopRight": { "x": 8.5, "pedestalZ": [-6.0, 0.0, 6.0], "pedestalSizeMeters": 2.4, "socketX": 6.1 },
+    "workshopLeft": { "x": -8.5, "benchZ": -2.5, "benchSizeMeters": [2.2, 0.92, 1.1], "spotHeightMeters": 4.2 },
+    "backStair": { "z": 12.8, "startX": -0.4 },
+    "gantryBridgeZ": 5.5
+  },
+  "items": {
+    "crateCapacityUnits": 10,
+    "crateSizeMeters": [0.52, 0.32, 0.42],
+    "partChunkSizeMeters": [0.5, 0.42, 0.46],
+    "crateMassKg": 14,
+    "partMassKg": 32,
+    "spawnDropHeightMeters": 0.12,
+    "linearDamping": 0.6,
+    "angularDamping": 1.2
+  },
+  "lighting": {
+    "bunkerHemisphereIntensity": 0.55,
+    "bunkerSunIntensity": 0.12,
+    "exteriorHemisphereIntensity": 1.5,
+    "exteriorSunIntensity": 1.8,
+    "workLightIntensity": 26.0,
+    "benchSpotIntensity": 90.0,
+    "lightingBlendLambda": 6.0
+  },
+  "audio": {
+    "footstepGain": 0.22,
+    "pickupGain": 0.28,
+    "hatchGain": 0.24,
+    "syncGain": 0.2,
+    "denyGain": 0.2
+  }
+}

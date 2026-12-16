@@ -85,7 +85,8 @@ export function buildExteriorVolcanicWorld(options: ExteriorWorldOptions): Exter
 
   // ───────── 랜드마크 물리 (안테나 밑동·송전탑 다리) ─────────
   const lm = config.landmarks;
-  fixed(R.ColliderDesc.cuboid(1.1, 2, 1.1).setTranslation(0, 2, lm.bunkerAntennaZ));
+  // Step 5: 안테나 탑은 격납고 지붕 위에 선다 (밑동 충돌체도 지붕 위)
+  fixed(R.ColliderDesc.cuboid(1.1, 2, 1.1).setTranslation(0, lm.bunkerAntennaBaseY + 2, lm.bunkerAntennaZ));
   fixed(R.ColliderDesc.cuboid(2.2, 3, 2.2).setTranslation(PYLON_OFFSET_X, 3, lm.pylonZ));
 
   if (visuals) {
@@ -95,7 +96,6 @@ export function buildExteriorVolcanicWorld(options: ExteriorWorldOptions): Exter
     root.add(buildProps(config, layout.props));
     root.add(buildFloorReveals(config, layout));
     root.add(buildLavaStrips(config, layout, timed));
-    root.add(buildBunkerFrontage(config));
     root.add(buildBunkerAntenna(config, beacons));
     root.add(buildTransmissionPylon(config));
     root.add(buildCaldera(config, timed));
@@ -206,7 +206,7 @@ function buildWalls(walls: readonly WallSegment[], rng: RandomSource): THREE.Gro
     // 상자 벽 대신 울퉁불퉁한 덩어리 여러 개로 능선을 쌓는다 (콜라이더는 상자 그대로)
     const lengthAxis = w.halfZ >= w.halfX ? 'z' : 'x';
     const span = (lengthAxis === 'z' ? w.halfZ : w.halfX) * 2;
-    const lumps = Math.max(2, Math.ceil(span / 3.2));
+    const lumps = Math.max(2, Math.ceil(span / (w.flushEnds ? 2.0 : 3.2)));
     for (let i = 0; i < lumps; i++) {
       const u = (i + 0.5) / lumps - 0.5;
       const geo = new THREE.IcosahedronGeometry(1, 1);
@@ -215,8 +215,10 @@ function buildWalls(walls: readonly WallSegment[], rng: RandomSource): THREE.Gro
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, w.kind === 'basalt' ? basalt : ash);
       const along = u * span;
-      const sx = lengthAxis === 'z' ? w.halfX * 1.5 : 2.2;
-      const sz = lengthAxis === 'z' ? 2.2 : w.halfZ * 1.5;
+      // 덩어리 정점은 최대 1.15배까지 부풀므로, 끝을 맞춰야 하는 벽은 덩어리 반폭을 간격/2.3 이하로 줄인다
+      const alongScale = w.flushEnds ? Math.min(2.2, span / lumps / 2.3) : 2.2;
+      const sx = lengthAxis === 'z' ? w.halfX * 1.5 : alongScale;
+      const sz = lengthAxis === 'z' ? alongScale : w.halfZ * 1.5;
       mesh.scale.set(sx, w.height * (0.75 + rng() * 0.35), sz);
       mesh.position.set(w.centerX + (lengthAxis === 'x' ? along : 0), w.height * 0.1, w.centerZ + (lengthAxis === 'z' ? along : 0));
       mesh.rotation.y = rng() * Math.PI;
@@ -361,35 +363,13 @@ function buildLavaStrips(config: ExteriorZonesConfig, layout: ExteriorLayout, ti
   return group;
 }
 
-/** 해치 뒤 벙커 입구 둔덕 (Step 5 격납고가 들어올 자리의 외벽만). */
-function buildBunkerFrontage(config: ExteriorZonesConfig): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'BunkerFrontage';
-  const concrete = new THREE.MeshStandardMaterial({ color: '#8E8A84', roughness: 0.9, metalness: 0.05 });
-  const steelMat = new THREE.MeshStandardMaterial({ color: '#4A4F57', roughness: 0.45, metalness: 0.8 });
-  const stripe = new THREE.MeshStandardMaterial({ color: VolcanicPaletteTokens.SafetyStripeYellow.hex.min, roughness: 0.6 });
-  const rear = config.terrain.rearBoundaryZ;
-  const bunker = new THREE.Mesh(new THREE.BoxGeometry(14, 3.2, 4), concrete);
-  bunker.position.set(0, 1.4, rear - 1.6);
-  group.add(bunker);
-  const door = new THREE.Mesh(new THREE.BoxGeometry(5, 2.6, 0.2), steelMat);
-  door.position.set(0, 1.3, rear - 3.65);
-  group.add(door);
-  for (const x of [-2.7, 2.7]) {
-    const band = new THREE.Mesh(new THREE.BoxGeometry(0.25, 2.6, 0.22), stripe);
-    band.position.set(x, 1.3, rear - 3.66);
-    group.add(band);
-  }
-  return group;
-}
-
 /** 18m 벙커 안테나 탑 (격자 철탑) + 꼭대기·중간 #FF4D1A 유도등 (화면 고정 크기, 안개 무시). */
 function buildBunkerAntenna(config: ExteriorZonesConfig, beacons: THREE.Sprite[]): THREE.Group {
   const lm = config.landmarks;
   const h = lm.bunkerAntennaHeightMeters;
   const group = new THREE.Group();
   group.name = 'BunkerAntennaTower';
-  group.position.set(0, 0, lm.bunkerAntennaZ);
+  group.position.set(0, lm.bunkerAntennaBaseY, lm.bunkerAntennaZ);
   const steelMat = new THREE.MeshStandardMaterial({ color: '#5C6168', roughness: 0.5, metalness: 0.75 });
   group.add(buildLatticeMast(h, 1.1, 0.25, steelMat));
   const sprite = beaconTexture();

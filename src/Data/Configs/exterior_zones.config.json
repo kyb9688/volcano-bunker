@@ -32,7 +32,8 @@
     "reliefWavelengthMeters": 9.0,
     "hatchFlatRadiusMeters": 4.0,
     "backWallZ": -165.0,
-    "rearBoundaryZ": 9.0,
+    "rearBoundaryZ": 3.0,
+    "bunkerFootprintHalfWidthMeters": 12.6,
     "ridgeHeightMeters": 5.5,
     "clearLaneHalfWidthMeters": 1.4,
     "nodeMinSpacingMeters": 2.2,
@@ -42,6 +43,7 @@
   "landmarks": {
     "bunkerAntennaZ": 4.0,
     "bunkerAntennaHeightMeters": 18.0,
+    "bunkerAntennaBaseY": 14.6,
     "beaconBlinkHz": 1.2,
     "pylonZ": -95.0,
     "pylonHeightMeters": 22.0,

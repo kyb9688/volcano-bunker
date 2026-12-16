@@ -123,6 +123,40 @@ export interface SortieReturnEvent {
   readonly partsRespawned?: readonly ExosuitPartId[];
 }
 
+/** Step 5 추가: 인간 시선 상호작용 포커스 (레티클 아래 다이제틱 라벨이 구독한다). */
+export interface InteractionFocusChangedEvent {
+  readonly targetId: string | null;
+  /** 예: "[E] 드론 원격 관제 콘솔 접속". 포커스가 없으면 null. */
+  readonly prompt: string | null;
+  /** 지금은 실행할 수 없는 상호작용인지 (양손 사용 중 등). */
+  readonly blocked: boolean;
+}
+
+/** Step 5 추가: 양손 운반 슬롯 상태. */
+export interface CarrySlotChangedEvent {
+  readonly itemId: string | null;
+  readonly carryKind: 'RawMaterialCrate' | 'CarryablePart' | null;
+  readonly label: string | null;
+}
+
+/** Step 5 추가: 다이제틱 안내 한 줄 (팝업 아님). */
+export interface BunkerNoticeEvent {
+  readonly text: string;
+  readonly tone: 'info' | 'warn';
+}
+
+/** Step 5 추가: 콘솔 ↔ 드론 시점 전환 단계. */
+export interface ConsoleLinkPhaseEvent {
+  readonly phase: 'zoom' | 'sync' | 'sortie' | 'handoffToBunker' | 'bunker';
+}
+
+/** Step 5 추가: 귀환물이 회수함에 물리 오브젝트로 스폰됨. */
+export interface RecoveryBinSpawnedEvent {
+  readonly kind: 'normal' | 'emergency';
+  readonly crates: readonly { readonly material: RawMaterialType; readonly units: number }[];
+  readonly parts: readonly ExosuitPartId[];
+}
+
 /** 이벤트 이름 → 페이로드 타입. 새 이벤트는 여기에 한 줄 추가하면 강타입으로 쓸 수 있다. */
 export interface GameEventMap {
   GameStateChanged: GameStateChangedEvent;
@@ -142,6 +176,11 @@ export interface GameEventMap {
   CoolantUsed: CoolantUsedEvent;
   ScannerPulse: ScannerPulseEvent;
   SortieReturn: SortieReturnEvent;
+  InteractionFocusChanged: InteractionFocusChangedEvent;
+  CarrySlotChanged: CarrySlotChangedEvent;
+  BunkerNotice: BunkerNoticeEvent;
+  ConsoleLinkPhase: ConsoleLinkPhaseEvent;
+  RecoveryBinSpawned: RecoveryBinSpawnedEvent;
 }
 
 export type GameEventKey = keyof GameEventMap;

@@ -50,6 +50,8 @@ export interface TerrainConfig {
   readonly hatchFlatRadiusMeters: number;
   readonly backWallZ: number;
   readonly rearBoundaryZ: number;
+  /** Step 5: 벙커 격납고 외곽 반폭(벽 두께 포함). 뒤 경계 둔덕은 이 폭만큼 비워 격납고 입구 벽과 맞닿는다. */
+  readonly bunkerFootprintHalfWidthMeters: number;
   readonly ridgeHeightMeters: number;
   /** 벙커 → 160m 중앙 개척로 (노드를 두지 않는 폭의 절반). */
   readonly clearLaneHalfWidthMeters: number;
@@ -60,6 +62,8 @@ export interface TerrainConfig {
 
 export interface LandmarksConfig {
   readonly bunkerAntennaZ: number;
+  /** Step 5: 안테나 탑이 서는 높이 = 격납고 지붕 윗면. */
+  readonly bunkerAntennaBaseY: number;
   readonly bunkerAntennaHeightMeters: number;
   readonly beaconBlinkHz: number;
   readonly pylonZ: number;
@@ -138,6 +142,7 @@ export function parseExteriorZonesConfig(
     hatchFlatRadiusMeters: v.number(t.hatchFlatRadiusMeters, 'terrain.hatchFlatRadiusMeters', 0, 20),
     backWallZ: v.number(t.backWallZ, 'terrain.backWallZ'),
     rearBoundaryZ: v.number(t.rearBoundaryZ, 'terrain.rearBoundaryZ', 0),
+    bunkerFootprintHalfWidthMeters: v.number(t.bunkerFootprintHalfWidthMeters, 'terrain.bunkerFootprintHalfWidthMeters', 1, 60),
     ridgeHeightMeters: v.positive(t.ridgeHeightMeters, 'terrain.ridgeHeightMeters'),
     clearLaneHalfWidthMeters: v.number(t.clearLaneHalfWidthMeters, 'terrain.clearLaneHalfWidthMeters', 0, 10),
     nodeMinSpacingMeters: v.positive(t.nodeMinSpacingMeters, 'terrain.nodeMinSpacingMeters'),
@@ -148,6 +153,7 @@ export function parseExteriorZonesConfig(
   const l = v.section(r.landmarks, 'landmarks');
   const landmarks: LandmarksConfig = {
     bunkerAntennaZ: v.number(l.bunkerAntennaZ, 'landmarks.bunkerAntennaZ'),
+    bunkerAntennaBaseY: v.number(l.bunkerAntennaBaseY, 'landmarks.bunkerAntennaBaseY', 0, 100),
     bunkerAntennaHeightMeters: v.positive(l.bunkerAntennaHeightMeters, 'landmarks.bunkerAntennaHeightMeters'),
     beaconBlinkHz: v.positive(l.beaconBlinkHz, 'landmarks.beaconBlinkHz'),
     pylonZ: v.number(l.pylonZ, 'landmarks.pylonZ'),

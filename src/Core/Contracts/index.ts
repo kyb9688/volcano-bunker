@@ -7,3 +7,4 @@ export * from './IGaugeSystem.ts';
 export type * from './IProcessingStation.ts';
 export type * from './IAttachableConveyorSocket.ts';
 export type * from './IInteractable.ts';
+export type * from './ICarryableItem.ts';
