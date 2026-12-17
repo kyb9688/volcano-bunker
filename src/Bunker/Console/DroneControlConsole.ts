@@ -209,6 +209,16 @@ export class DroneControlConsole implements IInteractable {
     return { position: { x: p.x, y: p.y, z: p.z }, yawRad: THREE.MathUtils.degToRad(L.yawDeg), pitchRad: THREE.MathUtils.degToRad(-6) };
   }
 
+  /** 대규모 개편 1: 콘솔 최상단(모니터 위 간판 꼭대기) 월드 좌표 — 유도 표지는 여기서 0.6m 위에 뜬다. */
+  topWorld(out: THREE.Vector3): THREE.Vector3 {
+    return this.worldPoint(0, this.monitorCenterLocal.y + MONITOR_H / 2 + 0.22, this.monitorCenterLocal.z, out);
+  }
+
+  /** 대규모 개편 1: 콘솔 중심(책상 위) 월드 좌표 — 시작 시점이 화면 중앙에 두는 기준점. */
+  centerWorld(out: THREE.Vector3): THREE.Vector3 {
+    return this.worldPoint(0, this.o.ctx.config.layout.console.deskHeightMeters, 0, out);
+  }
+
   /** 0 = 대기 화면, 1 = 링크 연결 (전환 중 모니터가 컬러로 살아난다). */
   setLinkAmount(amount: number): void {
     this.linkAmount = amount;

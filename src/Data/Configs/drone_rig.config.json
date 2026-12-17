@@ -5,10 +5,10 @@
   "collider": {
     "capsuleHalfHeight": 0.25,
     "capsuleRadius": 0.28,
-    "maxStepHeight": 0.18,
+    "maxStepHeight": 0.28,
     "maxSlopeAngleDeg": 38,
     "skinOffset": 0.01,
-    "snapToGroundDistance": 0.22,
+    "snapToGroundDistance": 0.32,
     "autostepMinWidth": 0.12
   },
   "movement": {
@@ -22,7 +22,8 @@
     "mouseSensitivity": 0.0022,
     "minPitchDeg": -48,
     "maxPitchDeg": 62,
-    "verticalDampingLambda": 12.0,
+    "verticalDampingLambda": 10.0,
+    "maxVerticalSpeedMetersPerSec": 0.85,
     "hoverBobFrequencyHz": 1.6,
     "hoverBobAmplitudeMeters": 0.008,
     "viewmodelFovDeg": 60
@@ -46,8 +47,6 @@
     "effectResponseLambda": 3.0,
     "warningPulseRadPerSec": 8.0,
     "warningHeatIntensity": 0.55,
-    "strikeRangeMinMeters": 1.5,
-    "strikeRangeMaxMeters": 2.2,
     "compassSpanDeg": 120
   },
   "gaugeWarningRatio": 0.2

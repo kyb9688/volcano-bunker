@@ -4,6 +4,7 @@ import type { Vec3Like } from '../../Core/Contracts/CommonTypes.ts';
 import { findNodeType } from '../../Data/Configs/VolcanicNodeConfig.ts';
 import type { VolcanicNodesConfig } from '../../Data/Configs/VolcanicNodeConfig.ts';
 import { BreakableVolcanicNode } from './BreakableVolcanicNode.ts';
+import type { HarvestTarget, HarvestTargetSource } from './HarvestTarget.ts';
 import type { NodePlacement } from './BreakableVolcanicNode.ts';
 
 type RapierModule = typeof RAPIER;
@@ -23,6 +24,7 @@ export class BreakableNodeField {
   private readonly byCollider = new Map<number, BreakableVolcanicNode>();
   private readonly byId = new Map<string, BreakableVolcanicNode>();
   private readonly scratch = new THREE.Vector3();
+  private readonly sources: HarvestTargetSource[] = [];
 
   constructor(rapier: RapierModule, world: RAPIER.World, config: VolcanicNodesConfig, crackStages: number) {
     this.rapier = rapier;
@@ -71,6 +73,32 @@ export class BreakableNodeField {
 
   nodeForCollider(collider: RAPIER.Collider): BreakableVolcanicNode | undefined {
     return this.byCollider.get(collider.handle);
+  }
+
+  /** 대규모 개편: 껍질 타일 필드 같은 바깥 대상 묶음을 같은 조준·전이 조회에 끼운다. */
+  attachSource(source: HarvestTargetSource): void {
+    this.sources.push(source);
+  }
+
+  /** 콜라이더 → 노드 또는 타일. */
+  targetForCollider(collider: RAPIER.Collider): HarvestTarget | undefined {
+    const node = this.byCollider.get(collider.handle);
+    if (node) return node;
+    for (const source of this.sources) {
+      const t = source.targetForCollider(collider);
+      if (t) return t;
+    }
+    return undefined;
+  }
+
+  /** 반경 안의 살아 있는 노드 + 타일 (가까운 순). Tier 3 열기 전이가 이웃 타일까지 금 가게 한다. */
+  targetsWithin(point: Vec3Like, radius: number, exclude?: HarvestTarget): HarvestTarget[] {
+    const found: Array<{ target: HarvestTarget; d: number }> = [];
+    for (const node of this.nodesWithin(point, radius, exclude as BreakableVolcanicNode | undefined)) found.push({ target: node, d: node.centroid(this.scratch).distanceTo(point as THREE.Vector3Like) });
+    for (const source of this.sources) {
+      for (const t of source.targetsWithin(point, radius, exclude)) found.push({ target: t, d: t.centroid(this.scratch).distanceTo(point as THREE.Vector3Like) });
+    }
+    return found.sort((a, b) => a.d - b.d).map((f) => f.target);
   }
 
   /** 점에서 노드 중심까지 반경 이내의 살아 있는 노드 (가까운 순). */

@@ -3,7 +3,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import type { GameEventBus } from '../Core/Events/EventBus.ts';
 import { createSeededRandom } from '../Core/Formulas/SeededRandom.ts';
 import type { RandomSource } from '../Core/Formulas/SeededRandom.ts';
-import { QUERY_WORLD_ONLY } from '../Core/Physics/CollisionGroups.ts';
+import { QUERY_WORLD_AND_NODES } from '../Core/Physics/CollisionGroups.ts';
 import type { ChiselHarvestConfig } from '../Data/Configs/ChiselHarvestConfig.ts';
 import type { Stage1BalanceConfig } from '../Data/Configs/ConfigSchema.ts';
 import type { VolcanicNodesConfig } from '../Data/Configs/VolcanicNodeConfig.ts';
@@ -16,6 +16,7 @@ import type { NodePlacement } from './Nodes/BreakableVolcanicNode.ts';
 import { MagneticOreDropSystem } from './Ore/MagneticOreDropSystem.ts';
 import type { OreAudioSink } from './Ore/MagneticOreDropSystem.ts';
 import { ShardPool } from './Physics/ShardPool.ts';
+import type { VolcanicCrustTileField } from './Tiles/VolcanicCrustTileField.ts';
 import { ForwardProjectionTargeter } from './Targeting/ForwardProjectionTargeter.ts';
 import type { AimPose } from './Targeting/ForwardProjectionTargeter.ts';
 import { ImpactVfx } from './Vfx/ImpactVfx.ts';
@@ -55,6 +56,8 @@ export class Stage1HarvestKit {
   readonly vfx: ImpactVfx;
   readonly tool: PneumaticChiselTool;
   readonly rng: RandomSource;
+  /** 대규모 개편: 외부 바닥 전면 껍질 타일 (시험장에는 없음). */
+  tiles: VolcanicCrustTileField | null = null;
 
   constructor(o: Stage1HarvestKitOptions) {
     this.rng = createSeededRandom(o.seed ?? 20261216);
@@ -68,7 +71,8 @@ export class Stage1HarvestKit {
     const down = new o.rapier.Ray({ x: 0, y: 3, z: 0 }, { x: 0, y: -1, z: 0 });
     const groundHeightAt = (x: number, z: number): number => {
       down.origin = { x, y: 3, z };
-      const hit = o.world.castRay(down, 6, true, undefined, QUERY_WORLD_ONLY);
+      // 원석은 껍질 타일 윗면에도 내려앉는다 (타일·노드 콜라이더 포함)
+      const hit = o.world.castRay(down, 6, true, undefined, QUERY_WORLD_AND_NODES);
       return hit ? 3 - hit.timeOfImpact : 0;
     };
     this.ores = new MagneticOreDropSystem({
@@ -92,11 +96,26 @@ export class Stage1HarvestKit {
       aim: o.aim,
       arms: o.arms,
       punch: o.punch,
-      audio: { playChiselStrike: (s) => o.audio?.()?.playChiselStrike(s), playNodeShatter: () => o.audio?.()?.playNodeShatter() },
+      audio: {
+        playChiselStrike: (s) => o.audio?.()?.playChiselStrike(s),
+        playNodeShatter: () => o.audio?.()?.playNodeShatter(),
+        playBlockedClank: () => o.audio?.()?.playBlockedClank?.(),
+        playHammerWindup: () => o.audio?.()?.playHammerWindup?.(),
+        playSteamVent: () => o.audio?.()?.playSteamVent?.(),
+        playPistonReload: () => o.audio?.()?.playPistonReload?.(),
+      },
       vfx: this.vfx,
       rng: this.rng,
     });
     this.root.add(this.field.root, this.shards.root, this.ores.root, this.vfx.root);
+  }
+
+  /** 대규모 개편: 바닥 껍질 타일 필드를 조준·전이·갱신에 연결한다. */
+  attachTiles(tiles: VolcanicCrustTileField): void {
+    this.tiles = tiles;
+    this.field.attachSource(tiles);
+    this.targeter.setTileField(tiles);
+    this.root.add(tiles.root);
   }
 
   /** 실제 프레임 시간 → 히트스톱을 뺀 시뮬레이션 시간. */
@@ -114,6 +133,7 @@ export class Stage1HarvestKit {
     this.shards.update(simDt);
     this.ores.update(simDt, timeSec);
     this.field.update(simDt, timeSec);
+    this.tiles?.update(simDt, timeSec);
     this.vfx.update(simDt);
   }
 

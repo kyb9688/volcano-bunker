@@ -134,3 +134,64 @@ export function evaluateRandomCount(min: number, max: number, u01: number): numb
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
+
+// ───────────── 대규모 개편: 일체형 해머 비대칭 4단계 타임라인 ─────────────
+
+export interface HammerTimelineParams {
+  readonly windupBaseSec: number;
+  readonly windupMinSec: number;
+  readonly windupMaxSec: number;
+  readonly strikeSec: number;
+  readonly hitstopCrackSec: number;
+  readonly hitstopShatterSec: number;
+  readonly recoveryMinSec: number;
+}
+
+export interface HammerTimeline {
+  /** 한 주기 = 1 / HitsPerSec. */
+  readonly cycleSec: number;
+  /** Phase A 장전: clamp(windupBase × (1 / HitsPerSec), min, max). */
+  readonly windupSec: number;
+  /** Phase B 폭발 스매시 (고정). */
+  readonly strikeSec: number;
+  /** 클릭 → 타격 판정까지 = windup + strike. */
+  readonly impactDelaySec: number;
+  /** Phase C 히트스톱 (결과별). */
+  readonly hitstopSec: number;
+  /** Phase D 재장전: max(recoveryMin, cycle − windup − strike − hitstop). 업그레이드는 주로 이 구간을 줄인다. */
+  readonly recoverySec: number;
+}
+
+/** 타격 결과에 따른 히트스톱: 허공·튕김 0, 균열 hitstopCrack, 파괴 hitstopShatter. */
+export function evaluateHammerHitstop(outcome: 'whiff' | 'blocked' | 'crack' | 'shatter', p: HammerTimelineParams): number {
+  return outcome === 'shatter' ? p.hitstopShatterSec : outcome === 'crack' ? p.hitstopCrackSec : 0;
+}
+
+/**
+ * 비대칭 4단계 해머 타임라인.
+ * HitsPerSec(lv) = baseValue × (1 + factorPerLevel × (lv − 1)), CycleDuration = 1 / HitsPerSec.
+ * A windup = clamp(windupBase / HitsPerSec, min, max) · B strike 고정 · C hitstop(결과별) · D recovery = max(min, Cycle − A − B − C).
+ * Lv.1(1.0회/s): 0.11 + 0.05 = 클릭 후 0.16s에 타격, 균열 시 0.025s 멈춤, 0.815s 재장전 → 한 주기 정확히 1.0s.
+ */
+export function evaluateHammerTimeline(hitsPerSec: number, p: HammerTimelineParams, outcome: 'whiff' | 'blocked' | 'crack' | 'shatter' = 'crack'): HammerTimeline {
+  const cycleSec = evaluateStrikeIntervalSec(hitsPerSec);
+  const windupSec = Math.min(p.windupMaxSec, Math.max(p.windupMinSec, p.windupBaseSec * cycleSec));
+  const hitstopSec = evaluateHammerHitstop(outcome, p);
+  const recoverySec = Math.max(p.recoveryMinSec, cycleSec - windupSec - p.strikeSec - hitstopSec);
+  return { cycleSec, windupSec, strikeSec: p.strikeSec, impactDelaySec: windupSec + p.strikeSec, hitstopSec, recoverySec };
+}
+
+/** 입력 버퍼: 재장전 남은 시간이 버퍼 창 안이면 그 클릭을 저장했다가 재장전이 끝나는 프레임에 즉시 발사한다. */
+export function isWithinInputBuffer(recoveryRemainingSec: number, bufferSec: number): boolean {
+  return recoveryRemainingSec <= bufferSec + 1e-9;
+}
+
+/** 이징 (해머 뷰모델·검증 공용). */
+export const HammerEasing = {
+  easeOutCubic: (t: number) => 1 - Math.pow(1 - clamp01(t), 3),
+  easeInExpo: (t: number) => (t <= 0 ? 0 : Math.pow(2, 10 * clamp01(t) - 10)),
+  easeOutBack: (t: number, overshoot = 1.70158) => {
+    const x = clamp01(t) - 1;
+    return 1 + (overshoot + 1) * x * x * x + overshoot * x * x;
+  },
+} as const;

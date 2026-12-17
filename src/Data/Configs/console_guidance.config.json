@@ -1,0 +1,31 @@
+{
+  "note": "대규모 개편 1: 벙커 시작 위치 → 드론 출격 콘솔 유도. 좌표는 격납고 로컬 [x, z] (bunker_hangar layout과 같은 기준). 첫 출격 후 표지는 사라지고 바닥 띠는 dimAfterSortie 배율로 어두워진다.",
+  "strip": {
+    "color": "#00E5FF",
+    "widthMeters": 0.26,
+    "floorOffsetMeters": 0.012,
+    "flowSpeedMetersPerSec": 2.6,
+    "chevronSpacingMeters": 0.9,
+    "intensity": 2.4,
+    "dimAfterSortie": 0.3,
+    "waypoints": [[-8.0, 11.5], [-7.3, 5.5], [-6.1, -2.0], [-5.35, -8.4], [-5.15, -11.4], [-4.75, -12.5], [-3.6, -12.75]]
+  },
+  "spotlight": {
+    "color": "#C8F8FF",
+    "heightAboveDeskMeters": 3.4,
+    "intensity": 150,
+    "angleDeg": 30,
+    "penumbra": 0.55,
+    "distanceMeters": 9
+  },
+  "marker": {
+    "text": "드론 출격 콘솔 [E]",
+    "color": "#00E5FF",
+    "heightAboveConsoleMeters": 0.6,
+    "baseWidthMeters": 1.5,
+    "minScreenScaleDistanceMeters": 3.6,
+    "pulseHz": 1.4,
+    "pulseScale": 0.07,
+    "bobAmplitudeMeters": 0.06
+  }
+}

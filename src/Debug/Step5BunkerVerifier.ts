@@ -326,8 +326,9 @@ function testHangarScale(): TestResult {
     const targets: Array<[string, [number, number, number], number]> = [
       ['엑소슈트 조립 도크 발판 (왼쪽 가장자리)', [L.exosuitDock.position[0] - L.exosuitDock.platformSizeMeters / 2 + 0.2, 0.3, L.exosuitDock.position[2] + 1], 0.3],
       ['엑소슈트 기초 프레임 (체인 거치)', [L.exosuitDock.position[0], 1.6, L.exosuitDock.position[2]], 0.3],
-      ['타이탄 도크 앞 왼쪽 기둥 상단', [td.position[0] - td.widthMeters / 2, td.heightMeters - 0.6, td.position[2] - td.depthMeters / 2 + 0.3], 0.5],
-      ['타이탄 도크 앞 오른쪽 기둥 상단', [td.position[0] + td.widthMeters / 2, td.heightMeters - 0.6, td.position[2] - td.depthMeters / 2 + 0.3], 0.5],
+      // 대규모 개편 1: 시작 시선이 드론 출격 콘솔을 정면으로 보므로 타이탄 도크는 왼쪽 기둥 중간 높이까지만 한 화면에 든다
+      ['타이탄 도크 앞 왼쪽 기둥 (중간 높이)', [td.position[0] - td.widthMeters / 2, td.heightMeters * 0.45, td.position[2] - td.depthMeters / 2 + 0.3], 0.5],
+      ['드론 출격 콘솔 모니터 상단', [L.console.position[0], L.console.deskHeightMeters + 0.9, L.console.position[2] + 0.2], 0.4],
       ['2층 캣워크 (좌측) 바닥판 끝', [-(halfW - cw), catY - 0.1, -4], 0.3],
       ['2층 캣워크 (우측) 바닥판 끝', [halfW - cw, catY - 0.1, 0], 0.3],
       ['2단계 에어락 방폭문 (잠김)', [-halfW + 0.3, catY + L.airlockDoor.heightMeters / 2, L.airlockDoor.z], 0.3],
@@ -337,6 +338,9 @@ function testHangarScale(): TestResult {
       const v = visibleFromCamera(sim, p, tol);
       t.check(`시작 시점 한 화면: ${name}`, v.inFrustum && v.los, v.detail);
     }
+    // 대규모 개편 1: 스폰 시선이 드론 출격 콘솔을 화면 중앙에 둔다 (가로·세로 모두 화면 중심 ±12% 이내)
+    const consoleNdc = sim.hangar.console.centerWorld(new THREE.Vector3()).project(sim.camera);
+    t.check('시작 시선: 드론 출격 콘솔이 화면 중앙', Math.abs(consoleNdc.x) <= 0.12 && Math.abs(consoleNdc.y) <= 0.12 && consoleNdc.z < 1, `화면 (${consoleNdc.x.toFixed(3)}, ${consoleNdc.y.toFixed(3)})`);
     // 수직 스케일: 캣워크 4.6m · 타이탄 7.5m · 크레인 레일 12.4m · 천장 14m가 1.8m 눈높이 위로 층층이
     const down = (x: number, z: number, from = 13) => {
       const w = sim.hangar.toWorld([x, from, z]);

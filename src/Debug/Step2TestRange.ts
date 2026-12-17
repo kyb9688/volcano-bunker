@@ -39,8 +39,8 @@ export const TEST_RANGE_LAYOUT = Object.freeze({
     { id: 'Step015', x: 0, z: -10.5, width: 3, depth: 3, height: 0.15, kind: 'step' },
     { id: 'Step010', x: 4.5, z: -10.5, width: 3, depth: 3, height: 0.1, kind: 'step' },
     { id: 'Step017', x: -4.5, z: -10.5, width: 3, depth: 3, height: 0.17, kind: 'step' },
-    // 넘을 수 없어야 하는 0.25m 턱
-    { id: 'Ledge025', x: -9, z: -10.5, width: 3, depth: 3, height: 0.25, kind: 'block' },
+    // 넘을 수 없어야 하는 0.36m 턱 (대규모 개편: maxStepHeight 0.28 — 지각 타일 최대 0.26m은 넘고 그보다 높은 턱은 막힘)
+    { id: 'Ledge036', x: -9, z: -10.5, width: 3, depth: 3, height: 0.36, kind: 'block' },
   ] satisfies BoxSpec[],
   ramps: [
     { id: 'Ramp20', x: 10, zStart: -7, width: 3, length: 6, angleDeg: 20 },

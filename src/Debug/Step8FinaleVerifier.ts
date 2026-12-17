@@ -409,7 +409,7 @@ function testUpgradesFormula(): TestResult {
 
     // 4) 나머지 7종 실시간 연동 검증
     um.tryPurchaseUpgrade('ChiselAttackSpeed'); // Lv.2
-    t.near('ChiselAttackSpeed Lv.2 = 2.2*(1+0.12)', sim.kit.tool.stats.hitsPerSec, 2.2 * 1.12, 1e-9);
+    t.near('ChiselAttackSpeed Lv.2 = 1.0*(1+0.12) (대규모 개편: 해머 기본 1.0회/s)', sim.kit.tool.stats.hitsPerSec, 1.0 * 1.12, 1e-9);
 
     um.tryPurchaseUpgrade('CargoCapacity'); // Lv.2: 12 + 4 = 16
     t.equal('CargoCapacity Lv.2 = 16', sim.cargo.maxCapacity, 16);

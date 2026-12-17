@@ -4,6 +4,8 @@ import { QUERY_NODES_ONLY, QUERY_WORLD_AND_NODES, QUERY_WORLD_ONLY } from '../..
 import type { ChiselHarvestConfig } from '../../Data/Configs/ChiselHarvestConfig.ts';
 import type { BreakableNodeField } from '../Nodes/BreakableNodeField.ts';
 import type { BreakableVolcanicNode } from '../Nodes/BreakableVolcanicNode.ts';
+import type { HarvestTarget } from '../Nodes/HarvestTarget.ts';
+import type { CrustTile, VolcanicCrustTileField } from '../Tiles/VolcanicCrustTileField.ts';
 
 type RapierModule = typeof RAPIER;
 
@@ -16,7 +18,7 @@ export interface AimPose {
 }
 
 export interface TargetHit {
-  readonly node: BreakableVolcanicNode;
+  readonly node: HarvestTarget;
   readonly point: THREE.Vector3;
   readonly normal: THREE.Vector3;
   /** 눈에서 타격점까지 거리(m). */
@@ -41,6 +43,8 @@ export interface AssistCandidate {
  *    [minReach, maxReach] 구간을 구체로 훑어 바닥 기포·잔해 후보를 모으고,
  *    거리 + 정면 정렬도 + 이미 균열 간 노드 우선 점수가 가장 높은 대상을 고른다.
  * 덕분에 지평선을 보고 달리면서도 발 앞 0.45m 기포를 칠 수 있다 (바닥 수직 내려다보기 강요 금지).
+ * 3) 대규모 개편: 솟은 노드(파츠 매몰지 등)가 없으면, 같은 투사선이 바닥 껍질 타일 윗면과 만나는 칸을 찾는다.
+ *    발 앞 [tileReachMin, tileReachMax] 수평 구간만 보고, 만난 칸이 이미 걷힌 흙이면 앞쪽(없으면 뒤쪽) 가장 가까운 미파괴 타일로 옮긴다.
  */
 export class ForwardProjectionTargeter {
   /** 마지막 보정 조준의 후보 점수표 (검증·디버그용). */
@@ -57,6 +61,8 @@ export class ForwardProjectionTargeter {
   private readonly aimPoint = new THREE.Vector3();
   private readonly toNode = new THREE.Vector3();
   private readonly identity = { x: 0, y: 0, z: 0, w: 1 };
+  private tiles: VolcanicCrustTileField | null = null;
+  private stickyTile: CrustTile | null = null;
 
   constructor(rapier: RapierModule, world: RAPIER.World, field: BreakableNodeField, config: ChiselHarvestConfig['targeting']) {
     this.R = rapier;
@@ -64,6 +70,11 @@ export class ForwardProjectionTargeter {
     this.field = field;
     this.cfg = config;
     this.ball = new rapier.Ball(config.assistSphereRadiusMeters);
+  }
+
+  /** 대규모 개편: 바닥 껍질 타일 필드 연결 (외부 탐사). */
+  setTileField(tiles: VolcanicCrustTileField | null): void {
+    this.tiles = tiles;
   }
 
   /** 수평 보정이 켜지는 Pitch 범위인지. */
@@ -82,16 +93,42 @@ export class ForwardProjectionTargeter {
   findTarget(pose: AimPose): TargetHit | null {
     this.lastCandidates = [];
     const primary = this.castPrimary(pose);
-    if (primary) return primary;
-    if (!this.isAssistPitch(pose.pitchRad)) return null;
-    return this.castAssist(pose);
+    if (primary) return this.stickToTile(primary);
+    if (!this.isAssistPitch(pose.pitchRad)) return this.stickToTile(null);
+    return this.stickToTile(this.castAssist(pose) ?? this.castTileProjection(pose));
+  }
+
+  /**
+   * 타일 조준 히스테리시스: 새 조준점이 직전 타일 경계에서 tileStickyMarginMeters 안이면 직전 타일을 유지한다.
+   * 이음매 바로 위에 서서 연타해도 대상이 이웃 타일로 깜빡이지 않고, 친 타일을 끝까지 깬다.
+   */
+  private stickToTile(hit: TargetHit | null): TargetHit | null {
+    const prev = this.stickyTile;
+    const tiles = this.tiles;
+    const isTile = (n: HarvestTarget | undefined): n is CrustTile => !!tiles && !!n && (n.targetKind === 'tile' || n.targetKind === 'special') && tiles.get(n.nodeId) === n;
+    if (!hit || !isTile(hit.node)) {
+      this.stickyTile = null;
+      return hit;
+    }
+    if (prev && prev !== hit.node && !prev.isShattered) {
+      const reach = prev.type.radiusMeters + this.cfg.tileStickyMarginMeters;
+      const dx = hit.point.x - prev.placement.x;
+      const dz = hit.point.z - prev.placement.z;
+      if (Math.abs(dx) <= reach && Math.abs(dz) <= reach) {
+        const inner = prev.type.radiusMeters * 0.85;
+        const point = new THREE.Vector3(prev.placement.x + THREE.MathUtils.clamp(dx, -inner, inner), prev.topY, prev.placement.z + THREE.MathUtils.clamp(dz, -inner, inner));
+        return { ...hit, node: prev, point, normal: new THREE.Vector3(0, 1, 0) };
+      }
+    }
+    this.stickyTile = hit.node;
+    return hit;
   }
 
   private castPrimary(pose: AimPose): TargetHit | null {
     const ray = new this.R.Ray(pose.origin, pose.forward);
     const hit = this.world.castRayAndGetNormal(ray, this.cfg.maxReachMeters, true, undefined, QUERY_WORLD_AND_NODES);
     if (!hit) return null;
-    const node = this.field.nodeForCollider(hit.collider);
+    const node = this.field.targetForCollider(hit.collider);
     if (!node || node.isShattered) return null;
     const point = pose.origin.clone().addScaledVector(pose.forward, hit.timeOfImpact);
     return { node, point, normal: new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z), distance: hit.timeOfImpact, mode: 'ray', score: 1 };
@@ -150,5 +187,63 @@ export class ForwardProjectionTargeter {
       };
     }
     return best;
+  }
+
+  /**
+   * 전방 투사선 × 타일 윗면. 수평 거리 d를 [tileReachMin, tileReachMax]에서 0.05m씩 늘리며
+   * 투사선 높이 eyeY + tan(pitch_assist)·d가 그 칸 윗면 아래로 내려가는 첫 칸을 찾는다.
+   * 한 번도 내려가지 않으면(살짝 위를 볼 때) 가장 먼 칸을 고른다.
+   */
+  private castTileProjection(pose: AimPose): TargetHit | null {
+    const tiles = this.tiles;
+    if (!tiles) return null;
+    const cfg = this.cfg;
+    const dir = this.assistDirection(pose.forward, this.assistDir);
+    const fhLen = Math.hypot(pose.forward.x, pose.forward.z) || 1;
+    const fx = pose.forward.x / fhLen;
+    const fz = pose.forward.z / fhLen;
+    const slope = dir.y / Math.max(1e-6, Math.hypot(dir.x, dir.z));
+    const step = 0.05;
+    let landing = -1;
+    let landingTile: CrustTile | undefined;
+    for (let d = cfg.tileReachMinMeters; d <= cfg.tileReachMaxMeters + 1e-6; d += step) {
+      const x = pose.origin.x + fx * d;
+      const z = pose.origin.z + fz * d;
+      const tile = tiles.tileAt(x, z);
+      const surfaceY = tile && !tile.isShattered ? tile.topY : tile ? tile.placement.groundY : Number.NEGATIVE_INFINITY;
+      if (pose.origin.y + slope * d <= surfaceY) {
+        landing = d;
+        landingTile = tile;
+        break;
+      }
+    }
+    if (landing < 0) landing = cfg.tileReachMaxMeters;
+    let chosen: CrustTile | undefined = landingTile && !landingTile.isShattered ? landingTile : undefined;
+    let chosenD = landing;
+    if (!chosen) {
+      // 앞쪽으로 먼저, 없으면 뒤쪽으로 가장 가까운 미파괴 타일
+      for (let d = landing; d <= cfg.tileReachMaxMeters + 1e-6 && !chosen; d += step) {
+        const t = tiles.tileAt(pose.origin.x + fx * d, pose.origin.z + fz * d);
+        if (t && !t.isShattered) {
+          chosen = t;
+          chosenD = d;
+        }
+      }
+      for (let d = landing; d >= cfg.tileReachMinMeters - 1e-6 && !chosen; d -= step) {
+        const t = tiles.tileAt(pose.origin.x + fx * d, pose.origin.z + fz * d);
+        if (t && !t.isShattered) {
+          chosen = t;
+          chosenD = d;
+        }
+      }
+    }
+    if (!chosen) return null;
+    // 타격점: 고른 칸 윗면 위, 시선 방향 수평선 위의 점 (칸 안쪽으로 조금 당겨 가장자리를 피한다)
+    const half = tiles.tileSize * 0.5 * 0.8;
+    const px = THREE.MathUtils.clamp(pose.origin.x + fx * chosenD, chosen.placement.x - half, chosen.placement.x + half);
+    const pz = THREE.MathUtils.clamp(pose.origin.z + fz * chosenD, chosen.placement.z - half, chosen.placement.z + half);
+    const point = new THREE.Vector3(px, chosen.topY, pz);
+    const distance = point.distanceTo(pose.origin);
+    return { node: chosen, point, normal: new THREE.Vector3(0, 1, 0), distance, mode: 'assist', score: 1 - (chosenD - cfg.tileReachMinMeters) / Math.max(1e-6, cfg.tileReachMaxMeters - cfg.tileReachMinMeters) };
   }
 }

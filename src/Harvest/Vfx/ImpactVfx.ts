@@ -137,6 +137,12 @@ export class ImpactVfx {
   private readonly rings: Ring[] = [];
   private chipCursor = 0;
   private readonly v = new THREE.Vector3();
+  private readonly flash: THREE.PointLight;
+  private flashPeak = 0;
+  private flashDuration = 0;
+  private flashRemaining = 0;
+  private flashCount = 0;
+  private lastShatter = { embers: 0, dust: 0 };
 
   constructor(rng: RandomSource = Math.random) {
     this.rng = rng;
@@ -144,6 +150,9 @@ export class ImpactVfx {
     this.sparks = new ParticleBuffer(256, VolcanicPaletteTokens.HeatDangerOrange.hex.min, true, 2.2, 0.55);
     this.dust = new ParticleBuffer(160, '#A39D93', false, 3.2, -0.04);
     this.root.add(this.sparks.points, this.dust.points);
+    this.flash = new THREE.PointLight('#FF9436', 0, 4.5, 2);
+    this.flash.name = 'ImpactFlashLight';
+    this.root.add(this.flash);
 
     const chipGeometry = new THREE.TetrahedronGeometry(1, 0);
     const chipMaterial = new THREE.MeshStandardMaterial({ color: '#8E887F', roughness: 0.95, flatShading: true });
@@ -190,19 +199,50 @@ export class ImpactVfx {
     }
   }
 
-  /** 파열: 재 먼지 + 큰 스파크 다발. */
-  shatterBurst(center: Vec3Like, radius: number, height: number): void {
-    for (let i = 0; i < 26; i++) {
+  /**
+   * 파열: 재 먼지 + 주황 불씨(엠버) 다발. 대규모 개편: 불씨 20개 이상·먼지 수를 설정값으로.
+   * 불씨는 위로 솟았다가 천천히 식으며 떨어진다.
+   */
+  shatterBurst(center: Vec3Like, radius: number, height: number, emberCount = 40, dustCount = 26): void {
+    this.lastShatter = { embers: emberCount, dust: dustCount };
+    for (let i = 0; i < dustCount; i++) {
       const a = this.rng() * Math.PI * 2;
       const r = this.rng() * radius;
       const origin = { x: center.x + Math.cos(a) * r, y: center.y + this.rng() * height, z: center.z + Math.sin(a) * r };
       this.v.set(Math.cos(a) * (0.6 + this.rng()), 0.4 + this.rng() * 0.9, Math.sin(a) * (0.6 + this.rng()));
       this.dust.emit(origin, this.v.clone(), 0.7 + this.rng() * 0.6, 0.09 + this.rng() * 0.1);
     }
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < emberCount; i++) {
       this.hemisphere({ x: 0, y: 1, z: 0 }, 2.5 + this.rng() * 4);
       this.sparks.emit({ x: center.x, y: center.y + height * 0.5, z: center.z }, this.v.clone(), 0.25 + this.rng() * 0.35, 0.014 + this.rng() * 0.012);
     }
+  }
+
+  /**
+   * ImpactFlashLight: 타격 순간 0.06s 동안 주변 지면을 비추는 따뜻한 주황 점광원 (#FF9436, 세기 6).
+   * 하나를 재사용하고, 남은 시간 비율로 세기를 줄인다.
+   */
+  impactFlash(point: Vec3Like, color: THREE.ColorRepresentation, intensity: number, durationSec: number, distanceMeters: number): void {
+    const l = this.flash;
+    l.color.set(color);
+    l.distance = distanceMeters;
+    l.position.set(point.x, point.y + 0.25, point.z);
+    this.flashPeak = intensity;
+    this.flashDuration = durationSec;
+    this.flashRemaining = durationSec;
+    l.intensity = intensity;
+    l.visible = true;
+    this.flashCount++;
+  }
+
+  /** 검증용: 마지막 파열의 불씨·먼지 수. */
+  get lastShatterBurst(): { embers: number; dust: number } {
+    return this.lastShatter;
+  }
+
+  /** 검증용: 섬광 상태. */
+  get flashState(): { active: boolean; intensity: number; count: number; color: string } {
+    return { active: this.flashRemaining > 0, intensity: this.flash.intensity, count: this.flashCount, color: `#${this.flash.color.getHexString().toUpperCase()}` };
   }
 
   /** Tier 3 열기 충격파 링. */
@@ -216,6 +256,12 @@ export class ImpactVfx {
   }
 
   update(dt: number): void {
+    if (this.flashRemaining > 0) {
+      this.flashRemaining = Math.max(0, this.flashRemaining - dt);
+      const t = this.flashDuration > 0 ? this.flashRemaining / this.flashDuration : 0;
+      this.flash.intensity = this.flashPeak * t * t;
+      // 밝기 0이어도 광원 수(셰이더 변형)가 바뀌지 않게 보이기 상태는 그대로 둔다
+    }
     this.sparks.update(dt);
     this.dust.update(dt);
     for (const chip of this.chips) {

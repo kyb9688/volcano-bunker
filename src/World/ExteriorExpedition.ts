@@ -10,6 +10,12 @@ import type { BunkerInventory } from '../Data/Models/BunkerInventory.ts';
 import type { CargoHold } from '../Data/Models/CargoHold.ts';
 import type { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
 import type { Stage1HarvestKit } from '../Harvest/Stage1HarvestKit.ts';
+import { VolcanicCrustTileField } from '../Harvest/Tiles/VolcanicCrustTileField.ts';
+import { loadChiselHarvestConfig } from '../Data/Configs/ChiselHarvestConfig.ts';
+import { loadCrustTileConfig } from '../Data/Configs/CrustTileConfig.ts';
+import { loadVolcanicNodesConfig } from '../Data/Configs/VolcanicNodeConfig.ts';
+import { VolcanicTileGridRegistry } from '../Data/Models/VolcanicTileGridRegistry.ts';
+import { buildCrustTilePlacements } from './Terrain/CrustTileLayout.ts';
 import { ExteriorSortieDirector } from './ExteriorSortieDirector.ts';
 import type { DirectorAudioSink } from './ExteriorSortieDirector.ts';
 import { DroneGaugeSystem } from './Gauge/DroneGaugeSystem.ts';
@@ -66,6 +72,9 @@ export interface ExteriorExpedition {
   readonly scanner: PartScannerSystem;
   readonly returns: SortieReturnController;
   readonly director: ExteriorSortieDirector;
+  /** 대규모 개편: 바닥 전면 화산 껍질 타일 + 칸별 상태 레지스트리. */
+  readonly tiles: VolcanicCrustTileField;
+  readonly tileRegistry: VolcanicTileGridRegistry;
   update(simDt: number, realDt: number, timeSec: number, dronePosition: THREE.Vector3): void;
 }
 
@@ -80,6 +89,31 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
   root.name = 'ExteriorExpedition';
   const world = buildExteriorVolcanicWorld({ rapier: o.rapier, world: o.world, config: o.zonesConfig, layout: o.layout, visuals: o.visuals });
   root.add(world.root);
+
+  // 해치 안전 패드 바로 뒤부터 Zone 1-A/B/C 바닥 전면을 1.1m 껍질 타일로 덮는다
+  const tileConfig = loadCrustTileConfig();
+  const tilePlacements = buildCrustTilePlacements(o.zonesConfig, o.partsConfig, tileConfig, o.layout);
+  const tileRegistry = new VolcanicTileGridRegistry(o.bus, tilePlacements.map((p) => ({
+    tileId: p.tileId,
+    gridX: p.gridX,
+    gridZ: p.gridZ,
+    worldCenter: { x: p.x, y: p.groundY, z: p.z },
+    zoneId: p.zoneId,
+    canGrowGrass: tileConfig.tileTypes.find((t) => t.nodeTypeId === p.nodeTypeId)?.canGrowGrass ?? false,
+  })));
+  const juice = loadChiselHarvestConfig().impactJuice;
+  const tiles = new VolcanicCrustTileField({
+    rapier: o.rapier,
+    world: o.world,
+    config: tileConfig,
+    nodes: loadVolcanicNodesConfig(),
+    placements: tilePlacements,
+    registry: tileRegistry,
+    crackStages: o.crackStages,
+    squash: { scaleY: juice.tileSquashScaleY, springHz: juice.tileSquashSpringHz, dampingRatio: juice.tileSquashDampingRatio },
+    visuals: o.visuals,
+  });
+  o.kit.attachTiles(tiles);
 
   const gauge = new DroneGaugeSystem(o.bus, o.zonesConfig.gaugeFormulaParams, o.effectAt('DroneBatteryMax'));
   const zones = new ExteriorZoneTracker(o.bus, o.zonesConfig);
@@ -96,7 +130,8 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
   const scanner = new PartScannerSystem({
     bus: o.bus,
     config: o.zonesConfig.scanner,
-    nodes: () => o.kit.field.all,
+    // 대규모 개편: 흩뿌린 노드 대신 바닥 마그마 광맥 타일 — 광맥 덩어리마다 핑 하나
+    nodes: () => [...o.kit.field.all, ...tiles.clusterHeads('crust_tile_magma_vein')],
     radius: () => o.effectAt('PartScannerRange'),
     groundHeightAt: world.groundHeightAt,
     onPulseSound: () => o.audio?.()?.playScannerPulse(),
@@ -155,6 +190,8 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     scanner,
     returns,
     director,
+    tiles,
+    tileRegistry,
     update(simDt, realDt, timeSec, dronePosition) {
       world.update(timeSec);
       director.update(simDt, realDt, timeSec, dronePosition);

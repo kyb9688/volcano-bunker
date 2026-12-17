@@ -4,9 +4,10 @@ import { AUDIO_BAND_PROFILES } from '../../Audio/AudioBandProfiles.ts';
 import rawChisel from './chisel_harvest.config.json' with { type: 'json' };
 
 /**
- * 공압 마이크로 치즐 채굴 설정 (chisel_harvest.config.json).
- * 명세 JSON 외 추가 키: 조준 점수 가중치·구체 이동 간격, 카메라 펀치 복귀 속도, 부스러기·스파크 수,
- * 파편 크기 비율, 흡입구 오프셋·수직 감쇠·원석 풀 크기·콤보 시간·만재 재확인 주기, 오디오 Q·음량.
+ * 1단계 타격 도구 설정 (chisel_harvest.config.json — 파일 이름은 Step 3 그대로, 도구는 대규모 개편으로 오른팔 일체형 유압 해머 암).
+ * 명세 JSON 외 추가 키: 조준 점수 가중치·구체 이동 간격, 부스러기·스파크 수, 파편 크기 비율,
+ * 흡입구 오프셋·수직 감쇠·원석 풀 크기·콤보 시간·만재 재확인 주기, 오디오 Q·음량,
+ * 해머 반동·증기·재장전 시점 비율, 카메라 흔들림 주파수·펀치 복귀 속도, 타일 스프링 진동수·감쇠비.
  */
 export interface ChiselHarvestConfig {
   readonly targeting: {
@@ -20,16 +21,57 @@ export interface ChiselHarvestConfig {
     readonly scoreWeightDistance: number;
     readonly scoreWeightAlignment: number;
     readonly scoreWeightCracked: number;
+    /** 화산 껍질 타일 전방 투사 조준: 발 앞 수평 거리 [min, max] (0.22m 타일 최적화). */
+    readonly tileReachMinMeters: number;
+    readonly tileReachMaxMeters: number;
+    /** 대규모 개편: 조준 중인 타일을 이 여유만큼 벗어나기 전까지 유지 (이음매 위에서 이웃 타일로 깜빡이지 않게). */
+    readonly tileStickyMarginMeters: number;
   };
   readonly impactFeel: {
-    readonly hitstopDurationSec: number;
-    readonly cameraPunchPosMeters: number;
-    readonly cameraPunchPitchDeg: number;
-    readonly shatterPunchMultiplier: number;
     readonly crackStages: number;
-    readonly cameraPunchRecoveryLambda: number;
     readonly chipCountPerStrike: number;
     readonly sparkCountPerStrike: number;
+  };
+  /** 비대칭 4단계 해머 타임라인 (HarvestFormulas.evaluateHammerTimeline). */
+  readonly hammerTimeline: {
+    /** Phase A: windup = clamp(windupBase × (1 / HitsPerSec), min, max). */
+    readonly windupBaseSec: number;
+    readonly windupMinSec: number;
+    readonly windupMaxSec: number;
+    /** Phase B 폭발 스매시 (고정). */
+    readonly strikeSec: number;
+    /** Phase C 히트스톱: 균열(비파괴) / 산산조각(파괴). */
+    readonly hitstopCrackSec: number;
+    readonly hitstopShatterSec: number;
+    /** Phase D 재장전 하한. */
+    readonly recoveryMinSec: number;
+    /** Phase D 종료 전 이 시간 안의 클릭은 버퍼에 저장했다가 재장전이 끝나는 프레임에 즉시 발사. */
+    readonly inputBufferSec: number;
+    /** Phase D 안에서 반동(easeOutBack)이 차지하는 비율, 증기 분출 시점, 피스톤 '철컥' 재장전 시점 (0~1). */
+    readonly reboundShare: number;
+    readonly steamVentShare: number;
+    readonly reloadShare: number;
+  };
+  /** 5대 임팩트 주스. */
+  readonly impactJuice: {
+    readonly strikePitchDeg: number;
+    readonly strikeRollDeg: number;
+    readonly shatterPitchDeg: number;
+    readonly shatterShakeDurationSec: number;
+    readonly shatterShakeAmplitudeDeg: number;
+    readonly shatterShakeHz: number;
+    readonly punchRecoveryLambda: number;
+    readonly fovPunchDeg: number;
+    readonly fovPunchDurationSec: number;
+    readonly flashColor: string;
+    readonly flashIntensity: number;
+    readonly flashDurationSec: number;
+    readonly flashDistanceMeters: number;
+    readonly tileSquashScaleY: number;
+    readonly tileSquashSpringHz: number;
+    readonly tileSquashDampingRatio: number;
+    readonly shatterEmberCount: number;
+    readonly shatterDustCount: number;
   };
   readonly shatterPhysics: {
     readonly shardPoolSize: number;
@@ -73,14 +115,16 @@ export interface ChiselHarvestConfig {
   };
 }
 
-/** 마이크로 히트스톱 상한: 루프 템포를 해치지 않도록 0.02초 이하만 허용. */
-export const MAX_HITSTOP_SEC = 0.02;
+/** 히트스톱 상한: 파괴 타격 역경직(약 3프레임 = 0.05초)까지 허용하고 그 이상은 루프 템포를 해친다. */
+export const MAX_HITSTOP_SEC = 0.06;
 
 export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
   const v = new ConfigValidator();
   const r = v.section(raw, '(root)');
   const t = v.section(r.targeting, 'targeting');
   const f = v.section(r.impactFeel, 'impactFeel');
+  const h = v.section(r.hammerTimeline, 'hammerTimeline');
+  const j = v.section(r.impactJuice, 'impactJuice');
   const s = v.section(r.shatterPhysics, 'shatterPhysics');
   const o = v.section(r.orePickup, 'orePickup');
   const e = v.section(r.tierEvolution, 'tierEvolution');
@@ -103,16 +147,47 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
       scoreWeightDistance: v.number(t.scoreWeightDistance, 'targeting.scoreWeightDistance', 0, 1),
       scoreWeightAlignment: v.number(t.scoreWeightAlignment, 'targeting.scoreWeightAlignment', 0, 1),
       scoreWeightCracked: v.number(t.scoreWeightCracked, 'targeting.scoreWeightCracked', 0, 1),
+      tileReachMinMeters: v.positive(t.tileReachMinMeters, 'targeting.tileReachMinMeters'),
+      tileReachMaxMeters: v.positive(t.tileReachMaxMeters, 'targeting.tileReachMaxMeters'),
+      tileStickyMarginMeters: v.number(t.tileStickyMarginMeters, 'targeting.tileStickyMarginMeters', 0, 0.5),
     },
     impactFeel: {
-      hitstopDurationSec: v.number(f.hitstopDurationSec, 'impactFeel.hitstopDurationSec', 0, MAX_HITSTOP_SEC),
-      cameraPunchPosMeters: v.number(f.cameraPunchPosMeters, 'impactFeel.cameraPunchPosMeters', 0, 0.05),
-      cameraPunchPitchDeg: v.number(f.cameraPunchPitchDeg, 'impactFeel.cameraPunchPitchDeg', 0, 3),
-      shatterPunchMultiplier: v.number(f.shatterPunchMultiplier, 'impactFeel.shatterPunchMultiplier', 1, 4),
       crackStages: int(f.crackStages, 'impactFeel.crackStages', 2, 6),
-      cameraPunchRecoveryLambda: v.positive(f.cameraPunchRecoveryLambda, 'impactFeel.cameraPunchRecoveryLambda'),
       chipCountPerStrike: int(f.chipCountPerStrike, 'impactFeel.chipCountPerStrike', 0, 32),
       sparkCountPerStrike: int(f.sparkCountPerStrike, 'impactFeel.sparkCountPerStrike', 0, 64),
+    },
+    hammerTimeline: {
+      windupBaseSec: v.positive(h.windupBaseSec, 'hammerTimeline.windupBaseSec'),
+      windupMinSec: v.positive(h.windupMinSec, 'hammerTimeline.windupMinSec'),
+      windupMaxSec: v.positive(h.windupMaxSec, 'hammerTimeline.windupMaxSec'),
+      strikeSec: v.positive(h.strikeSec, 'hammerTimeline.strikeSec'),
+      hitstopCrackSec: v.number(h.hitstopCrackSec, 'hammerTimeline.hitstopCrackSec', 0, MAX_HITSTOP_SEC),
+      hitstopShatterSec: v.number(h.hitstopShatterSec, 'hammerTimeline.hitstopShatterSec', 0, MAX_HITSTOP_SEC),
+      recoveryMinSec: v.positive(h.recoveryMinSec, 'hammerTimeline.recoveryMinSec'),
+      inputBufferSec: v.number(h.inputBufferSec, 'hammerTimeline.inputBufferSec', 0, 1),
+      reboundShare: v.number(h.reboundShare, 'hammerTimeline.reboundShare', 0.05, 0.9),
+      steamVentShare: v.number(h.steamVentShare, 'hammerTimeline.steamVentShare', 0, 0.9),
+      reloadShare: v.number(h.reloadShare, 'hammerTimeline.reloadShare', 0.1, 0.95),
+    },
+    impactJuice: {
+      strikePitchDeg: v.number(j.strikePitchDeg, 'impactJuice.strikePitchDeg', -10, 0),
+      strikeRollDeg: v.number(j.strikeRollDeg, 'impactJuice.strikeRollDeg', 0, 5),
+      shatterPitchDeg: v.number(j.shatterPitchDeg, 'impactJuice.shatterPitchDeg', -10, 0),
+      shatterShakeDurationSec: v.number(j.shatterShakeDurationSec, 'impactJuice.shatterShakeDurationSec', 0, 1),
+      shatterShakeAmplitudeDeg: v.number(j.shatterShakeAmplitudeDeg, 'impactJuice.shatterShakeAmplitudeDeg', 0, 5),
+      shatterShakeHz: v.positive(j.shatterShakeHz, 'impactJuice.shatterShakeHz'),
+      punchRecoveryLambda: v.positive(j.punchRecoveryLambda, 'impactJuice.punchRecoveryLambda'),
+      fovPunchDeg: v.number(j.fovPunchDeg, 'impactJuice.fovPunchDeg', 0, 15),
+      fovPunchDurationSec: v.positive(j.fovPunchDurationSec, 'impactJuice.fovPunchDurationSec'),
+      flashColor: v.string(j.flashColor, 'impactJuice.flashColor'),
+      flashIntensity: v.positive(j.flashIntensity, 'impactJuice.flashIntensity'),
+      flashDurationSec: v.positive(j.flashDurationSec, 'impactJuice.flashDurationSec'),
+      flashDistanceMeters: v.positive(j.flashDistanceMeters, 'impactJuice.flashDistanceMeters'),
+      tileSquashScaleY: v.number(j.tileSquashScaleY, 'impactJuice.tileSquashScaleY', 0.3, 1),
+      tileSquashSpringHz: v.positive(j.tileSquashSpringHz, 'impactJuice.tileSquashSpringHz'),
+      tileSquashDampingRatio: v.number(j.tileSquashDampingRatio, 'impactJuice.tileSquashDampingRatio', 0.05, 1),
+      shatterEmberCount: int(j.shatterEmberCount, 'impactJuice.shatterEmberCount', 0, 96),
+      shatterDustCount: int(j.shatterDustCount, 'impactJuice.shatterDustCount', 0, 64),
     },
     shatterPhysics: {
       shardPoolSize: int(s.shardPoolSize, 'shatterPhysics.shardPoolSize', 1, 512),
@@ -159,6 +234,14 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
   const tg = config.targeting;
   if (tg.minReachMeters >= tg.maxReachMeters) v.issues.push('targeting: minReachMeters < maxReachMeters여야 합니다');
   if (tg.horizonAssistPitchMinDeg >= tg.horizonAssistPitchMaxDeg) v.issues.push('targeting: 보정 Pitch 최소 < 최대여야 합니다');
+  if (tg.tileReachMinMeters >= tg.tileReachMaxMeters) v.issues.push('targeting: tileReachMinMeters < tileReachMaxMeters여야 합니다');
+  const hl = config.hammerTimeline;
+  if (hl.windupMinSec > hl.windupMaxSec) v.issues.push('hammerTimeline: windupMinSec ≤ windupMaxSec여야 합니다');
+  if (hl.hitstopCrackSec > hl.hitstopShatterSec) v.issues.push('hammerTimeline: 균열 히트스톱 ≤ 파괴 히트스톱이어야 합니다 (파괴 타격이 더 확실히 멈춘다)');
+  if (hl.steamVentShare >= hl.reloadShare) v.issues.push('hammerTimeline: 증기 분출이 피스톤 재장전보다 먼저여야 합니다');
+  const ij = config.impactJuice;
+  if (!/^#[0-9A-Fa-f]{6}$/.test(ij.flashColor)) v.issues.push(`impactJuice.flashColor: #RRGGBB 형식이어야 합니다 (${ij.flashColor})`);
+  if (ij.shatterPitchDeg > ij.strikePitchDeg) v.issues.push('impactJuice: 파괴 펀치가 일반 타격 펀치보다 강해야 합니다');
   const sp = config.shatterPhysics;
   if (sp.shardsPerNodeMin > sp.shardsPerNodeMax) v.issues.push('shatterPhysics: shardsPerNodeMin ≤ shardsPerNodeMax여야 합니다');
   if (sp.shardsPerNodeMax > sp.shardPoolSize) v.issues.push('shatterPhysics: 노드당 최대 파편 수가 풀 크기보다 큽니다');

@@ -115,3 +115,12 @@ export class FpvEffectState {
     for (const unsubscribe of this.unsubscribers.splice(0)) unsubscribe();
   }
 }
+
+/** 대규모 개편 HUD 열기 배지: 배율 1.0 이하 = 안전, 2.0 미만 = 고열, 그 이상 = 위험 (문구에 실제 배율을 붙인다: "고열 1.6x"). */
+export type HeatBadgeLevel = 'safe' | 'hot' | 'danger';
+
+export function heatBadge(heatMultiplier: number): { level: HeatBadgeLevel; text: string } {
+  const level: HeatBadgeLevel = heatMultiplier <= 1 + 1e-9 ? 'safe' : heatMultiplier < 2 ? 'hot' : 'danger';
+  const label = level === 'safe' ? '안전' : level === 'hot' ? '고열' : '위험';
+  return { level, text: `${label} ${heatMultiplier.toFixed(1)}x` };
+}

@@ -3,7 +3,7 @@ import type { GameEventBus } from '../../Core/Events/EventBus.ts';
 import type { ScannerConfig } from '../../Data/Configs/ExteriorZonesConfig.ts';
 import { RawMaterialType } from '../../Data/Enums/index.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
-import type { BreakableVolcanicNode } from '../../Harvest/Nodes/BreakableVolcanicNode.ts';
+import type { HarvestTarget } from '../../Harvest/Nodes/HarvestTarget.ts';
 
 /** 스캔으로 잡히는 신호 종류. */
 export type ScanSignalKind = 'part' | 'magma';
@@ -25,7 +25,8 @@ export interface PartScannerOptions {
   readonly bus: GameEventBus;
   readonly config: ScannerConfig;
   /** 스캔 대상 후보 (파괴 노드 전체). */
-  readonly nodes: () => readonly BreakableVolcanicNode[];
+  /** 스캔 대상: 파츠·마그마 노드 + (대규모 개편) 마그마 광맥 타일 덩어리 대표. */
+  readonly nodes: () => readonly HarvestTarget[];
   /** 업그레이드 수식(PartScannerRange)으로 계산한 현재 반경. */
   readonly radius: () => number;
   readonly groundHeightAt: (x: number, z: number) => number;
@@ -46,7 +47,7 @@ export function evaluateScanRevealDelay(distance: number, durationSec: number, r
 }
 
 /** 이 노드가 스캐너 신호를 내는가: 미회수 석화 파츠, 또는 마그마 결정 드롭 노드. */
-export function scanSignalOf(node: BreakableVolcanicNode): ScanSignalKind | null {
+export function scanSignalOf(node: HarvestTarget): ScanSignalKind | null {
   if (node.isShattered) return null;
   if (node.partId) return 'part';
   if (node.type.drops.some((d) => d.materialType === RawMaterialType.MagmaCrystal)) return 'magma';

@@ -51,8 +51,21 @@ export class DroneCameraRig {
   /** Step 3: 타격 카메라 펀치 (뒤로 밀림 m, 위로 들림 rad). 지수 감쇠로 복귀. */
   private punchBack = 0;
   private punchPitch = 0;
-  /** 펀치 복귀 속도(1/s). 채굴 설정(cameraPunchRecoveryLambda)으로 바꿀 수 있다. */
+  /** 펀치 복귀 속도(1/s). 채굴 설정(impactJuice.punchRecoveryLambda)으로 바꿀 수 있다. */
   punchRecoveryLambda: number;
+  /** 대규모 개편: 해머 임팩트 Roll 킥(rad), 파괴 흔들림, FOV 펀치. */
+  private punchRoll = 0;
+  private shakeRemaining = 0;
+  private shakeDuration = 0;
+  private shakeAmp = 0;
+  private shakeHz = 30;
+  private shakePhase = 0;
+  private shakePitch = 0;
+  private shakeYaw = 0;
+  private fovPunchPeak = 0;
+  private fovPunchDuration = 0;
+  private fovPunchAge = Number.POSITIVE_INFINITY;
+  private juiceCount = 0;
   /** Step 4: 귀환 시퀀스가 덧붙이는 눈높이 오프셋 (m, 음수 = 해치 속으로 하강). 시퀀스 컨트롤러만 쓴다. */
   sequenceOffsetY = 0;
   private telemetry: CameraTelemetry = { rawColliderBottomY: 0, targetEyeY: 0, smoothedEyeY: 0, hoverOffsetY: 0, cameraY: 0 };
@@ -135,8 +148,14 @@ export class DroneCameraRig {
   update(dt: number, frame: CameraRigFrame): void {
     const cam = this.config.camera;
     const targetEyeY = frame.groundReferenceY + this.config.eyeHeightMeters;
-    this.smoothedEyeY =
-      this.smoothedEyeY === null ? targetEyeY : dampScalar(this.smoothedEyeY, targetEyeY, cam.verticalDampingLambda, dt);
+    if (this.smoothedEyeY === null) {
+      this.smoothedEyeY = targetEyeY;
+    } else {
+      // 지수 댐핑 + 상하 속도 상한: 0.22m 타일 단차도 여러 프레임에 나눠 부드럽게 흡수한다
+      const damped = dampScalar(this.smoothedEyeY, targetEyeY, cam.verticalDampingLambda, dt);
+      const maxStep = cam.maxVerticalSpeedMetersPerSec * dt;
+      this.smoothedEyeY += Math.max(-maxStep, Math.min(maxStep, damped - this.smoothedEyeY));
+    }
 
     // 정지·저속일수록 호버 호흡이 살아나고, 최고 속도에서는 0
     const speedRatio = frame.maxSpeed > 0 ? Math.min(1, frame.horizontalSpeed / frame.maxSpeed) : 0;
@@ -145,6 +164,8 @@ export class DroneCameraRig {
     // 펀치 복귀 (시뮬레이션 dt: 히트스톱 동안은 펀치 자세가 그대로 멈춘다)
     this.punchBack = dampScalar(this.punchBack, 0, this.punchRecoveryLambda, dt);
     this.punchPitch = dampScalar(this.punchPitch, 0, this.punchRecoveryLambda, dt);
+    this.punchRoll = dampScalar(this.punchRoll, 0, this.punchRecoveryLambda, dt);
+    this.updateHammerJuice(dt);
     const cp = Math.cos(this.pitchRad);
     this.eyeNode.position.set(
       frame.x + Math.sin(this.yawRad) * cp * this.punchBack,
@@ -183,8 +204,58 @@ export class DroneCameraRig {
     return { backMeters: this.punchBack, pitchRad: this.punchPitch };
   }
 
+  /**
+   * 대규모 개편 해머 임팩트 주스: Pitch 펀치(음수 = 아래로 꽂힘), Roll 킥, 파괴 시 감쇠 흔들림 + FOV 펀치(72 → 75.5 → 72).
+   * 모두 지수 감쇠·포락선으로 복귀하므로 조준(시선 기본값)은 바뀌지 않는다.
+   */
+  applyHammerJuice(j: { pitchRad: number; rollRad: number; shakeSec: number; shakeAmpRad: number; shakeHz: number; fovPunchDeg: number; fovPunchSec: number }): void {
+    this.juiceCount++;
+    this.punchPitch = Math.abs(j.pitchRad) > Math.abs(this.punchPitch) ? j.pitchRad : this.punchPitch;
+    this.punchRoll = j.rollRad;
+    this.punchBack = Math.max(this.punchBack, 0.01);
+    if (j.shakeSec > 0) {
+      this.shakeRemaining = j.shakeSec;
+      this.shakeDuration = j.shakeSec;
+      this.shakeAmp = j.shakeAmpRad;
+      this.shakeHz = j.shakeHz;
+    }
+    if (j.fovPunchDeg > 0) {
+      this.fovPunchPeak = j.fovPunchDeg;
+      this.fovPunchDuration = j.fovPunchSec;
+      this.fovPunchAge = 0;
+    }
+  }
+
+  /** FOV 펀치 오프셋(도): 앞 30%에서 빠르게 벌어졌다가 나머지 동안 부드럽게 원래대로. */
+  get fovPunchOffsetDeg(): number {
+    if (this.fovPunchAge >= this.fovPunchDuration) return 0;
+    const t = this.fovPunchAge / Math.max(1e-6, this.fovPunchDuration);
+    const env = t < 0.3 ? 1 - Math.pow(1 - t / 0.3, 3) : 0.5 + 0.5 * Math.cos(((t - 0.3) / 0.7) * Math.PI);
+    return this.fovPunchPeak * env;
+  }
+
+  /** 검증·디버그: 해머 주스 상태. */
+  get hammerJuiceState(): { pitchRad: number; rollRad: number; shaking: boolean; fovOffsetDeg: number; count: number } {
+    return { pitchRad: this.punchPitch, rollRad: this.punchRoll, shaking: this.shakeRemaining > 0, fovOffsetDeg: this.fovPunchOffsetDeg, count: this.juiceCount };
+  }
+
+  private updateHammerJuice(dt: number): void {
+    if (this.fovPunchAge < this.fovPunchDuration) this.fovPunchAge += dt;
+    if (this.shakeRemaining > 0) {
+      this.shakeRemaining = Math.max(0, this.shakeRemaining - dt);
+      this.shakePhase += dt * this.shakeHz * Math.PI * 2;
+      const env = this.shakeDuration > 0 ? this.shakeRemaining / this.shakeDuration : 0;
+      const a = this.shakeAmp * env * env;
+      this.shakePitch = Math.sin(this.shakePhase) * a;
+      this.shakeYaw = Math.sin(this.shakePhase * 1.37 + 1.1) * a * 0.7;
+    } else {
+      this.shakePitch = 0;
+      this.shakeYaw = 0;
+    }
+  }
+
   private applyRotation(): void {
-    this.eyeNode.rotation.set(this.pitchRad + this.punchPitch, this.yawRad, 0, 'YXZ');
+    this.eyeNode.rotation.set(this.pitchRad + this.punchPitch + this.shakePitch, this.yawRad + this.shakeYaw, this.punchRoll, 'YXZ');
   }
 
   private clampPitch(pitch: number): number {

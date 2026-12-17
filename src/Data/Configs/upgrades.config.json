@@ -19,9 +19,9 @@
     {
       "upgradeId": "ChiselAttackSpeed",
       "displayName": "공압 피스톤 연타 속도",
-      "description": "초당 타격 횟수(Hits/Sec) 증가",
+      "description": "초당 타격 횟수(Hits/Sec) 증가 — 재장전(Phase D) 시간이 눈에 띄게 짧아진다",
       "formulaType": "LinearMultiplier",
-      "baseValue": 2.2,
+      "baseValue": 1.0,
       "factorOrStep": 0.12,
       "maxLevel": 8,
       "costs": [

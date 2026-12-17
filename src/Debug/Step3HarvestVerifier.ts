@@ -2,7 +2,8 @@
  * Step 3 공압 치즐 채굴 자동 검증 (Node·브라우저 공용, DOM·WebGL 불필요).
  * 실제 Rapier 물리 + 드론 리그 + 파괴 노드 + 치즐 도구를 고정 틱으로 돌려 수치로 확인한다.
  *  1. Pitch 0°(지평선) 고정, 1.8m 앞 0.45m 용암 기포 → 전방 투사 보정 조준으로 타격·파괴
- *  2. 3단 타격 시퀀스: 균열 1 → 균열 2 → 0.018s 히트스톱 + 9~14 Rapier 파편 + 바닥 노출 + 충돌체 비활성
+ *  2. 3단 타격 시퀀스: 균열 1(히트스톱 0.025s) → 균열 2 → 파쇄(히트스톱 0.05s) + 12~16 Rapier 파편 + 바닥 노출 + 충돌체 비활성
+ *     (대규모 개편: 일체형 해머 — 클릭 후 장전 A + 스매시 B = 0.16s 뒤에 판정)
  *  3. 원석 팝업 → 0.28s 뒤 자석 흡입 → 적재 + CargoUpdated
  *  4. 적재 100%: 원석이 지면에 남아 튀고 CargoFull 발행, 비우면 다시 흡입
  *  5. ChiselPower 1 → 4 → 7: 오른팔 단타 → 양팔 교대 → Tier 3 전이 균열
@@ -147,10 +148,18 @@ function place(sim: Sim, x: number, z: number, yawDeg = 0, pitchDeg = 0): void {
   run(sim, 0.1);
 }
 
-/** 한 번 클릭 = 쿨다운이 끝나 있으면 즉시 1타. 다음 클릭 전에 주기만큼 기다린다. */
+/** 한 번 클릭 = 준비 상태면 장전 시작 → 0.16s 뒤 1타. 다음 클릭 전에 주기 + 히트스톱만큼 기다린다. */
 function click(sim: Sim): void {
   sim.kit.tool.triggerPrimaryStrike();
-  run(sim, sim.kit.tool.stats.intervalSec + 2 * DT);
+  run(sim, sim.kit.tool.stats.intervalSec + chisel.hammerTimeline.hitstopShatterSec + 2 * DT);
+}
+
+/** 클릭 후 타격 판정이 일어나는 바로 그 프레임까지 진행 (장전 A + 스매시 B). 판정 프레임 번호를 돌려준다. */
+function strikeNow(sim: Sim): number {
+  const before = sim.kit.tool.stats.strikes;
+  sim.kit.tool.triggerPrimaryStrike();
+  for (let i = 0; i < 120 && sim.kit.tool.stats.strikes === before; i++) frame(sim);
+  return sim.simDts.length - 1;
 }
 
 // ───────────── 테스트 1: 지평선 조준 → 바닥 기포 타격 ─────────────
@@ -203,7 +212,8 @@ function testThreeBeatSequence(): TestResult {
   t.equal('1타 단계 = 수식 evaluateCrackStage', node.crackStage, evaluateCrackStage(node.currentDurability / node.maxDurability, crackStages));
   t.check('1타: 균열선 발광이 생김', node.visualState.crack > 0.3 && node.visualState.heat > 0.5, JSON.stringify(node.visualState));
   t.check('1타: 오른팔 반동(파쇄 아님)', sim.arms.recoils.at(-1)?.arm === 'right' && sim.arms.recoils.at(-1)?.shatter === false);
-  t.equal('1타: 히트스톱 없음', sim.kit.hitStop.count, 0);
+  t.equal('1타(균열): 짧은 히트스톱 1회', sim.kit.hitStop.count, 1);
+  t.near(`1타 히트스톱 = hitstopCrackSec ${chisel.hammerTimeline.hitstopCrackSec}s`, sim.kit.hitStop.lastDurationSec, chisel.hammerTimeline.hitstopCrackSec, 1e-12);
   const heatAfter1 = node.visualState.heat;
 
   click(sim);
@@ -211,26 +221,25 @@ function testThreeBeatSequence(): TestResult {
   t.check('2타: 내부 발광 ×2', node.visualState.heat > heatAfter1 * 1.6, `${heatAfter1.toFixed(2)} → ${node.visualState.heat.toFixed(2)}`);
   t.check('2타: 열기 연기 켜짐', node.visualState.smoke);
 
-  // 3타 = 파직: 같은 프레임 단위로 직접 관찰
-  sim.kit.tool.triggerPrimaryStrike();
-  const shatterFrame = sim.simDts.length;
-  frame(sim);
+  // 3타 = 파직: 클릭 → 0.16s 장전·스매시 → 판정 프레임에서 직접 관찰
+  const shatterFrame = strikeNow(sim) + 1;
   t.check('3타: 파쇄', node.isShattered);
-  t.near('히트스톱 길이 0.018s', sim.kit.hitStop.lastDurationSec, 0.018, 1e-12);
-  t.check('히트스톱 ≤ 0.02s', sim.kit.hitStop.lastDurationSec <= MAX_HITSTOP_SEC);
-  // 히트스톱이 걸린 다음 프레임: 시뮬레이션 시간이 DT보다 짧게 흐름 (0.018s 멈춤)
-  frame(sim);
-  frame(sim);
-  const frozen = sim.simDts.slice(shatterFrame, shatterFrame + 3).reduce((s, d) => s + (DT - d), 0);
-  t.near('멈춘 시뮬레이션 시간 합 = 0.018s', frozen, 0.018, 1e-9);
+  const hs = chisel.hammerTimeline.hitstopShatterSec;
+  t.near(`파쇄 히트스톱 = hitstopShatterSec ${hs}s`, sim.kit.hitStop.lastDurationSec, hs, 1e-12);
+  t.check(`히트스톱 ≤ ${MAX_HITSTOP_SEC}s`, sim.kit.hitStop.lastDurationSec <= MAX_HITSTOP_SEC);
+  // 히트스톱이 걸린 다음 프레임들: 시뮬레이션 시간이 DT보다 짧게 흐름
+  for (let i = 0; i < 5; i++) frame(sim);
+  const frozen = sim.simDts.slice(shatterFrame, shatterFrame + 5).reduce((s, d) => s + (DT - d), 0);
+  t.near(`멈춘 시뮬레이션 시간 합 = ${hs}s`, frozen, hs, 1e-9);
   const shards = sim.kit.shards.lastBurstCount;
-  t.check('물리 파편 9~14개', shards >= 9 && shards <= 14, `${shards}개`);
+  const sp = chisel.shatterPhysics;
+  t.check(`물리 파편 ${sp.shardsPerNodeMin}~${sp.shardsPerNodeMax}개`, shards >= sp.shardsPerNodeMin && shards <= sp.shardsPerNodeMax, `${shards}개`);
   t.equal('활성 파편 수 = 생성 수', sim.kit.shards.activeCount, shards);
   t.check('원래 노드 충돌체 비활성', !node.collider.isEnabled());
   t.check('원래 노드 메시 숨김', !node.visualState.bodyVisible);
   t.check('슬레이트+노랑 줄무늬 문명 바닥 노출', node.isFloorRevealed);
   t.check('파쇄 반동(isShatter) 전달', sim.arms.recoils.at(-1)?.shatter === true);
-  t.check('카메라 펀치 발생', sim.rig.cameraRig.impactPunch.backMeters > 0);
+  t.check('해머 카메라 펀치 발생 (Pitch·Roll·FOV)', sim.rig.cameraRig.hammerJuiceState.count > 0, JSON.stringify(sim.rig.cameraRig.hammerJuiceState));
 
   // 파편이 실제로 튀어 오르고 퍼진다
   let maxY = 0;
@@ -271,9 +280,8 @@ function testOreMagnet(): TestResult {
   sim.kit.ores.onCollected.subscribe((e) => collected.push(e.comboIndex));
   click(sim);
   click(sim);
-  sim.kit.tool.triggerPrimaryStrike();
   const eventsBefore = sim.cargoEvents.length;
-  frame(sim);
+  strikeNow(sim);
   t.check('파쇄 + 원석 생성', node.isShattered && shattered.length === 1);
   const dropCount = shattered[0]?.count ?? 0;
   t.check('드롭 수 = 설정 범위 (VolcanicSlag 2~4)', dropCount >= 2 && dropCount <= 4, `${dropCount}개`);
@@ -366,8 +374,7 @@ function testTiers(): TestResult {
   const hitPoint = tool.currentTarget!.point.clone();
   const before = [left, right, far].map((n) => n.currentDurability);
   const shockBefore = sim.kit.vfx.activeRingCount;
-  tool.triggerPrimaryStrike();
-  frame(sim);
+  strikeNow(sim);
   const splash = damageAt(7) * chisel.tierEvolution.tier3SplashDamageRatio;
   t.check('가운데 기포 파쇄', center.isShattered);
   for (const [i, n] of [left, right].entries()) {
@@ -409,22 +416,39 @@ function testDiscreteCadence(): TestResult {
     const gaps = times.slice(1).map((x, i) => x - times[i]);
     const meanGap = gaps.reduce((s, g) => s + g, 0) / Math.max(1, gaps.length);
     t.check(`Lv.${speedLv}: 3초 홀드 → ${Math.floor(3 / interval) + 1}타 안팎`, Math.abs(times.length - (3 / interval + 1)) <= 1.01, `${times.length}타, 주기 ${interval.toFixed(3)}s`);
-    t.check(`Lv.${speedLv}: 타격 간격 ≥ 1/HitsPerSec (프레임 반올림만큼만 늦음)`, gaps.every((g) => g >= interval - 1e-6 && g <= interval + DT + 1e-6), `평균 ${meanGap.toFixed(4)}s`);
+    // 남는 시간을 다음 단계로 넘기므로 평균 주기는 정확히 1/HitsPerSec, 개별 간격은 프레임 반올림(±1프레임)만큼만 흔들린다
+    t.check(`Lv.${speedLv}: 타격 간격 = 1/HitsPerSec (±1프레임)`, gaps.every((g) => Math.abs(g - interval) <= DT + 1e-6) && Math.abs(meanGap - interval) <= DT / 2, `평균 ${meanGap.toFixed(4)}s`);
   }
   // 버튼을 떼면 즉시 멈춘다
   const before = tool.stats.strikes;
   run(sim, 1);
   t.equal('홀드 해제 뒤 추가 타격 없음', tool.stats.strikes, before);
-  // 클릭 연타가 주기보다 빨라도 한 주기에 1타 (버퍼 1회)
+  // 클릭 연타가 주기보다 빨라도 한 주기에 1타: 장전·재장전 초반 클릭은 무시 (해머는 다시 휘두를 수 없다)
   tool.setUpgradeLevel(1, 1);
   run(sim, 1);
   const s0 = tool.stats.strikes;
+  const ignored0 = tool.stats.ignoredClicks;
   for (let i = 0; i < 6; i++) {
     tool.triggerPrimaryStrike();
     frame(sim);
   }
-  run(sim, tool.stats.intervalSec);
-  t.equal('빠른 6연클릭(0.1s) → 2타 (즉시 1 + 버퍼 1)', tool.stats.strikes - s0, 2);
+  run(sim, tool.stats.intervalSec - 6 * DT - 0.02);
+  t.equal('빠른 6연클릭(0.1s) → 1타 (장전 중 재입력 5회 무시)', tool.stats.strikes - s0, 1);
+  t.equal('무시된 클릭 5회', tool.stats.ignoredClicks - ignored0, 5);
+  // 재장전 마지막 0.20s 안의 클릭은 버퍼에 저장 → 준비되는 순간 자동으로 다음 스윙
+  run(sim, 2);
+  const s1 = tool.stats.strikes;
+  tool.triggerPrimaryStrike();
+  let reachedRecovery = false;
+  for (let i = 0; i < 240 && !reachedRecovery; i++) {
+    frame(sim);
+    const ph = tool.swingPhase;
+    reachedRecovery = ph.phase === 'recovery' && ph.duration - ph.t <= chisel.hammerTimeline.inputBufferSec - DT;
+  }
+  tool.triggerPrimaryStrike();
+  t.check(`재장전 끝 ${chisel.hammerTimeline.inputBufferSec}s 안 클릭 → 버퍼 저장`, tool.swingPhase.buffered);
+  run(sim, chisel.hammerTimeline.inputBufferSec + tool.impactDelaySec + 2 * DT);
+  t.equal('버퍼 입력이 다음 스윙으로 자동 발사 (총 2타)', tool.stats.strikes - s1, 2);
   return finishTest('6', '홀드·연클릭도 1/HitsPerSec 주기의 개별 스트로크 (지속 드릴 금지)', t);
 }
 
@@ -437,14 +461,16 @@ function testConfigs(): TestResult {
     copy[path[0]][path[1]] = value;
     return copy;
   };
-  t.throws('히트스톱 0.025s(> 0.02) 거부', () => parseChiselHarvestConfig(mutate(['impactFeel', 'hitstopDurationSec'], 0.025)));
+  t.throws(`파쇄 히트스톱 0.07s(> ${MAX_HITSTOP_SEC}) 거부`, () => parseChiselHarvestConfig(mutate(['hammerTimeline', 'hitstopShatterSec'], 0.07)));
+  t.throws('균열 히트스톱 > 파쇄 히트스톱 거부', () => parseChiselHarvestConfig(mutate(['hammerTimeline', 'hitstopCrackSec'], 0.055)));
   t.throws('하이패스 120Hz(< 140) 거부', () => parseChiselHarvestConfig(mutate(['audio', 'stage1HighPassCutoffHz'], 120)));
   t.throws('Tier 2 레벨이 밸런스(4)와 다르면 거부', () => parseChiselHarvestConfig(mutate(['tierEvolution', 'tier2UnlockPowerLevel'], 5)));
   t.throws('파편 최소 > 최대 거부', () => parseChiselHarvestConfig(mutate(['shatterPhysics', 'shardsPerNodeMin'], 20)));
   const nodes = JSON.parse(JSON.stringify(rawNodes)) as { nodes: Array<{ drops: Array<Record<string, unknown>> }> };
   nodes.nodes[0].drops[0].materialType = 'PetrifiedPart';
   t.throws('드롭 표에 PetrifiedPart 거부', () => parseVolcanicNodesConfig(nodes));
-  t.equal('노드 종류 5개 (Step 4: 마그마 결정·유황 분기공 추가)', nodesConfig.nodes.length, 5);
+  t.equal('노드 종류 5개 (Step 4: 마그마 결정·유황 분기공 추가)', nodesConfig.nodes.filter((n) => !n.nodeTypeId.startsWith('crust_tile_')).length, 5);
+  t.equal('지각 타일 종류 5개 (대규모 개편: 기본·고철·흑요석·마그마·유황)', nodesConfig.nodes.filter((n) => n.nodeTypeId.startsWith('crust_tile_')).length, 5);
   t.equal('명세 하이패스 140Hz', chisel.audio.stage1HighPassCutoffHz, 140);
   return finishTest('cfg', '채굴 설정 파일 검증', t);
 }

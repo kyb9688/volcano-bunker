@@ -79,6 +79,24 @@ export interface StrikeTargetChangedEvent {
   readonly distanceMeters: number;
   /** 'ray' = 정밀 레이캐스트, 'assist' = 수평 시선 투사 보정. */
   readonly mode: 'ray' | 'assist' | null;
+  /**
+   * 대규모 개편: 조준 대상 종류 (반응형 크로스헤어 색). tile = 일반 껍질 타일, special = 광맥·분기 타일,
+   * node = 시험장 기포 등 개별 노드, part = 매몰 파츠 (청록). 없으면 node로 본다.
+   */
+  readonly kind?: 'tile' | 'special' | 'node' | 'part' | null;
+}
+
+/** 대규모 개편: 화산 껍질 타일 하나를 완전히 걷어냈을 때 (VolcanicTileGridRegistry가 발행). 추후 잔디 성장 시스템 입력. */
+export interface TileClearedEvent {
+  readonly tileId: string;
+  readonly worldCenter: { readonly x: number; readonly y: number; readonly z: number };
+  readonly canGrowGrass: boolean;
+}
+
+/** 대규모 개편: 해머 타격 단계 신호 (HUD 히트마커·사운드 동기화). */
+export interface HammerImpactEvent {
+  readonly outcome: 'whiff' | 'crack' | 'shatter' | 'blocked';
+  readonly targetKind: 'tile' | 'special' | 'node' | 'part' | null;
 }
 
 /** Step 4 추가: 게이지 비율이 경고 기준(20%) 이하로 막 들어왔을 때 (IGaugeSystem.onWarningThresholdEntered 중계). */
@@ -268,6 +286,8 @@ export interface GameEventMap {
   ZoneHeatChanged: ZoneHeatChangedEvent;
   CargoFull: CargoFullEvent;
   StrikeTargetChanged: StrikeTargetChangedEvent;
+  TileCleared: TileClearedEvent;
+  HammerImpact: HammerImpactEvent;
   GaugeWarningEntered: GaugeWarningEnteredEvent;
   GaugeDepleted: GaugeDepletedEvent;
   StrikeBlocked: StrikeBlockedEvent;

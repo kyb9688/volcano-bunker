@@ -34,6 +34,8 @@ export interface DroneRigConfig {
     readonly minPitchDeg: number;
     readonly maxPitchDeg: number;
     readonly verticalDampingLambda: number;
+    /** 대규모 개편: 지각 타일 단차(최대 0.26m)를 넘을 때 카메라 높이가 한 프레임에 튀지 않도록 상하 속도 상한 (60fps 기준 1.5cm/프레임 미만). */
+    readonly maxVerticalSpeedMetersPerSec: number;
     readonly hoverBobFrequencyHz: number;
     readonly hoverBobAmplitudeMeters: number;
     /** 뷰모델 전용 카메라 화각 (주 화각보다 좁게 해 양팔 왜곡을 줄인다). */
@@ -61,8 +63,6 @@ export interface DroneRigConfig {
     readonly warningPulseRadPerSec: number;
     /** Step 4: 경고 상태의 uHeatIntensity 하한 (max(구역 열기, 이 값)). */
     readonly warningHeatIntensity: number;
-    readonly strikeRangeMinMeters: number;
-    readonly strikeRangeMaxMeters: number;
     readonly compassSpanDeg: number;
   };
   readonly gaugeWarningRatio: number;
@@ -103,6 +103,7 @@ export function parseDroneRigConfig(raw: unknown): DroneRigConfig {
       minPitchDeg: v.number(cam.minPitchDeg, 'camera.minPitchDeg', -85, 0),
       maxPitchDeg: v.number(cam.maxPitchDeg, 'camera.maxPitchDeg', 0, 85),
       verticalDampingLambda: v.positive(cam.verticalDampingLambda, 'camera.verticalDampingLambda'),
+      maxVerticalSpeedMetersPerSec: v.number(cam.maxVerticalSpeedMetersPerSec, 'camera.maxVerticalSpeedMetersPerSec', 0.1, 0.9),
       hoverBobFrequencyHz: v.number(cam.hoverBobFrequencyHz, 'camera.hoverBobFrequencyHz', 0, 10),
       hoverBobAmplitudeMeters: v.number(cam.hoverBobAmplitudeMeters, 'camera.hoverBobAmplitudeMeters', 0, 0.008),
       viewmodelFovDeg: v.number(cam.viewmodelFovDeg, 'camera.viewmodelFovDeg', 30, 120),
@@ -126,8 +127,6 @@ export function parseDroneRigConfig(raw: unknown): DroneRigConfig {
       effectResponseLambda: v.positive(f.effectResponseLambda, 'fpv.effectResponseLambda'),
       warningPulseRadPerSec: v.positive(f.warningPulseRadPerSec, 'fpv.warningPulseRadPerSec'),
       warningHeatIntensity: v.number(f.warningHeatIntensity, 'fpv.warningHeatIntensity', 0, 1),
-      strikeRangeMinMeters: v.positive(f.strikeRangeMinMeters, 'fpv.strikeRangeMinMeters'),
-      strikeRangeMaxMeters: v.positive(f.strikeRangeMaxMeters, 'fpv.strikeRangeMaxMeters'),
       compassSpanDeg: v.number(f.compassSpanDeg, 'fpv.compassSpanDeg', 30, 360),
     },
     gaugeWarningRatio: v.number(r.gaugeWarningRatio, 'gaugeWarningRatio', 0, 1),
@@ -140,7 +139,6 @@ export function parseDroneRigConfig(raw: unknown): DroneRigConfig {
   }
   const capsuleTop = 2 * (config.collider.capsuleHalfHeight + config.collider.capsuleRadius);
   if (config.eyeHeightMeters > capsuleTop) v.issues.push(`눈높이가 캡슐 높이(${capsuleTop.toFixed(2)}m)보다 높습니다`);
-  if (config.fpv.strikeRangeMinMeters >= config.fpv.strikeRangeMaxMeters) v.issues.push('fpv.strikeRange 최소가 최대보다 작아야 합니다');
   const balanceWarning = loadStage1BalanceConfig().gauge.warningThresholdRatio;
   if (config.gaugeWarningRatio !== balanceWarning) {
     v.issues.push(`gaugeWarningRatio(${config.gaugeWarningRatio})가 stage1.balance.json 경고 비율(${balanceWarning})과 다릅니다`);

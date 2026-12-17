@@ -3,7 +3,7 @@ import type { RandomSource } from '../Core/Formulas/SeededRandom.ts';
 import type { ChiselHarvestConfig } from '../Data/Configs/ChiselHarvestConfig.ts';
 
 /**
- * 1단계 공압 치즐 절차적 고음역 타격음 합성기 (외부 에셋 없음).
+ * 1단계 일체형 유압 해머(구 공압 치즐) 절차적 고음역 타격음 합성기 (외부 에셋 없음).
  * 그래프: [각 음원] → 마스터 음량 → 하이패스(140Hz, Q 0.7) → 출력.
  * 하이패스는 최종 출력 직전 단 하나의 통로라, 어떤 효과음도 140Hz 아래(서브베이스)를 내보낼 수 없다.
  * BaseAudioContext를 받으므로 OfflineAudioContext로 렌더해 주파수 성분을 검증할 수 있다.
@@ -104,6 +104,47 @@ export class Stage1ChiselAudio {
       gain.connect(this.input);
       osc.start(when + offset);
       osc.stop(when + offset + 0.11);
+    }
+  }
+
+  // ───────────── 대규모 개편: 일체형 해머 4단계 효과음 (같은 140Hz 하이패스 통로) ─────────────
+
+  /** Phase A 장전: 짧은 공기 흡입음 '쉭' (고역 → 저역으로 빨려 드는 잡음 0.09s). */
+  playHammerWindup(when = this.ctx.currentTime): void {
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.4;
+    filter.frequency.setValueAtTime(5200 * this.jitter(), when);
+    filter.frequency.exponentialRampToValueAtTime(1300, when + 0.09);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0, when);
+    gain.gain.linearRampToValueAtTime(0.16, when + 0.05);
+    gain.gain.linearRampToValueAtTime(0, when + 0.1);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.input);
+    src.start(when, this.rng() * 0.5);
+    src.stop(when + 0.11);
+  }
+
+  /** Phase D 증기 배출 '치익': 고역 잡음 0.32s, 천천히 사그라든다. */
+  playSteamVent(when = this.ctx.currentTime): void {
+    this.noiseBurst(when, 0.32, 'highpass', 3800 * this.jitter(), 0.6, 0.2, 0.015);
+    this.noiseBurst(when, 0.2, 'bandpass', 6800, 0.9, 0.1, 0.01);
+  }
+
+  /** Phase D 피스톤 재장전 '철컥': 두 번 맞물리는 금속 클릭 (1900·2600Hz). */
+  playPistonReload(when = this.ctx.currentTime): void {
+    const j = this.jitter();
+    for (const [offset, freq, peak] of [[0, 1900, 0.3], [0.055, 2600, 0.36]] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * j, when + offset);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62 * j, when + offset + 0.03);
+      this.envelope(osc, when + offset, 0.001, 0.035, peak);
+      this.noiseBurst(when + offset, 0.018, 'highpass', 3500, 0.7, peak * 0.5);
     }
   }
 

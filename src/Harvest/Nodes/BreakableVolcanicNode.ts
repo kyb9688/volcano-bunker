@@ -11,6 +11,7 @@ import type { ExosuitPartId } from '../../Data/Enums/index.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 import { createCrackMaterial } from './CrackMaterial.ts';
 import type { CrackUniforms } from './CrackMaterial.ts';
+import type { HarvestTarget, HarvestTargetKind } from './HarvestTarget.ts';
 import { buildNodeGeometry, hullPoints, shapeKindForType } from './NodeShapes.ts';
 import type { NodeShapeKind } from './NodeShapes.ts';
 
@@ -48,7 +49,7 @@ const VISUAL_LAMBDA = 14;
  * 내구도 비율 r로 균열 단계를 정하고(0 → 1 → 2 → 파열), 파열되면 콜라이더를 끄고 아래 구 문명 바닥을 드러낸다.
  * 파편 폭발·원석 드롭은 도구(PneumaticChiselTool)가 ShardPool·MagneticOreDropSystem으로 처리한다.
  */
-export class BreakableVolcanicNode implements IBreakableNode {
+export class BreakableVolcanicNode implements IBreakableNode, HarvestTarget {
   readonly nodeId: string;
   readonly type: VolcanicNodeTypeConfig;
   readonly shape: NodeShapeKind;
@@ -147,6 +148,11 @@ export class BreakableVolcanicNode implements IBreakableNode {
   }
 
   // ───────────── IBreakableNode ─────────────
+
+  /** 대규모 개편: 크로스헤어 색 기준 (석화 파츠 = 청록, 그 밖 노드 = 주황). */
+  get targetKind(): HarvestTargetKind {
+    return this.partId ? 'part' : 'node';
+  }
 
   get maxDurability(): number {
     return this.type.maxDurability;

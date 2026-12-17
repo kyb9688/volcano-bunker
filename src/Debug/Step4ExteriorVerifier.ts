@@ -43,6 +43,7 @@ import { evaluateScanRingRadius } from '../World/Scanner/PartScannerSystem.ts';
 import { buildExteriorLayout, buildHeightSamples, evaluateGroundHeight } from '../World/Terrain/ExteriorLayout.ts';
 import { CaptureLogger, TestCase, buildReport, finishTest } from './VerifierKit.ts';
 import type { TestResult, VerificationReport } from './VerifierKit.ts';
+import { MAX_TILE_TOP_METERS } from '../Data/Configs/CrustTileConfig.ts';
 
 const DT = 1 / 60;
 const droneConfig = loadDroneRigConfig();
@@ -216,6 +217,8 @@ function testTraverse(): TestResult {
     let lastEye = sim.rig.cameraRig.lastTelemetry.cameraY;
     let minGroundGap = Infinity;
     let maxGroundGap = -Infinity;
+    let gapSum = 0;
+    let gapCount = 0;
     const heatAt: Record<string, number> = {};
     run(sim, 40, () => {
       sim.rig.setMoveInput({ forward: 1, right: 0 });
@@ -229,6 +232,8 @@ function testTraverse(): TestResult {
       if (z < -6) {
         minGroundGap = Math.min(minGroundGap, gap);
         maxGroundGap = Math.max(maxGroundGap, gap);
+        gapSum += gap;
+        gapCount++;
       }
       heatAt[id] = sim.effects.heat;
       return z <= -158;
@@ -243,8 +248,13 @@ function testTraverse(): TestResult {
     t.near('1-A uHeatIntensity = ambient 0.0', heatAt.ZONE_1A ?? -1, 0, 0.02);
     t.near('1-B uHeatIntensity → ambient 0.28', heatAt.ZONE_1B ?? -1, 0.28, 0.02);
     t.near('1-C uHeatIntensity → ambient 0.65 (용암 균열 열기)', heatAt.ZONE_1C ?? -1, 0.65, 0.02);
-    t.check('눈높이 0.8m 유지 (지형 기복 위에서도 ± 2cm)', minGroundGap > 0.78 && maxGroundGap < 0.82, `${minGroundGap.toFixed(4)} ~ ${maxGroundGap.toFixed(4)}`);
-    t.check('프레임당 카메라 높이 변화 < 1.5cm (Step 2 댐핑 범위 안)', maxEyeJump < 0.015, `${maxEyeJump.toFixed(4)} m`);
+    // 대규모 개편: 바닥이 지각 타일(0.20~0.26m, ±0.03m 들쭉날쭉)로 덮여 발밑 높이가 타일마다 바뀐다.
+    // 카메라는 단차를 댐핑+상하 속도 상한으로 흡수하므로, 평균 눈높이 0.8m ± 2cm + 순간 편차는 타일 최대 단차 이내를 본다.
+    const eye = droneConfig.eyeHeightMeters;
+    const meanGap = gapSum / Math.max(1, gapCount);
+    t.near('평균 눈높이 0.8m 유지 (타일 단차 위에서도 ± 2cm)', meanGap, eye, 0.02);
+    t.check(`순간 눈높이 편차 ≤ 타일 최대 단차 ${MAX_TILE_TOP_METERS + 0.03}m (타일에 파묻히지 않음)`, minGroundGap > eye - (MAX_TILE_TOP_METERS + 0.03) && maxGroundGap < eye + (MAX_TILE_TOP_METERS + 0.03), `${minGroundGap.toFixed(4)} ~ ${maxGroundGap.toFixed(4)}`);
+    t.check('프레임당 카메라 높이 변화 < 1.5cm (댐핑 + 상하 속도 상한으로 단차 흡수)', maxEyeJump < 0.015, `${maxEyeJump.toFixed(4)} m`);
 
     // 지형 기복: 격자 전체의 최고-최저 차
     const heights = buildHeightSamples(zonesConfig, cachedLayout!.grid);
@@ -379,14 +389,18 @@ function testDrain(): TestResult {
     const h0 = sim.ex.gauge.currentHeatLoad;
     const strikes: number[] = [];
     const unsub = sim.kit.tool.onStrikeExecuted.subscribe(() => strikes.push(sim.ex.gauge.currentHeatLoad));
+    // 해머: 클릭 → 장전 A + 스매시 B 뒤 판정. 판정 순간의 열 부하를 기록한다
     sim.kit.tool.triggerPrimaryStrike();
+    run(sim, 1, () => strikes.length > 0);
     unsub();
     t.equal('타격 1회 발생', strikes.length, 1);
-    t.near('타격 1회 열 부하 +0.45', sim.ex.gauge.currentHeatLoad - h0, GP.actionHeatCostPerStrike, 1e-9);
-    // 30번 연속 타격으로 열 부하를 쌓는다 (허공 타격도 모터가 돈다)
+    t.near('타격 1회 열 부하 +0.45', (strikes[0] ?? 0) - h0, GP.actionHeatCostPerStrike, 1e-9);
+    // 재장전이 끝날 때까지 기다린 뒤, 30번 연속 타격으로 열 부하를 쌓는다 (허공 타격도 모터가 돈다)
+    run(sim, sim.kit.tool.stats.intervalSec + 0.1);
+    const hBase = sim.ex.gauge.currentHeatLoad;
     for (let i = 0; i < 30; i++) sim.ex.director.onStrike();
     const heat = sim.ex.gauge.currentHeatLoad;
-    t.near('31회 누적 열 부하 = 31 × 0.45', heat, 31 * GP.actionHeatCostPerStrike, 1e-6);
+    t.near('누적 열 부하 = 직전 + 30 × 0.45', heat - hBase, 30 * GP.actionHeatCostPerStrike, 1e-6);
     const g0 = sim.ex.gauge.currentGauge;
     run(sim, 1);
     const heat1 = sim.ex.gauge.currentHeatLoad;
@@ -546,12 +560,14 @@ function testTierBlockAndLooseOre(): TestResult {
     run(sim, 0.3);
     t.equal('조준: 산소 백팩 노드', sim.kit.tool.currentTarget?.node.nodeId, 'PART_OxygenBackpack');
     sim.kit.tool.triggerPrimaryStrike();
-    t.equal('StrikeBlocked 발행 ("상위 치즐 출력 필요")', sim.blocked.length, 1);
+    run(sim, sim.kit.tool.impactDelaySec + 2 * DT);
+    t.equal('StrikeBlocked 발행 ("해머 출력 Lv.N 필요")', sim.blocked.length, 1);
     t.equal('요구 티어 2 / 현재 1', `${sim.blocked[0]?.requiredTier}/${sim.blocked[0]?.toolTier}`, '2/1');
     t.equal('내구도 그대로', pack.currentDurability, pack.maxDurability);
     sim.kit.tool.setUpgradeLevel(4, 1);
-    run(sim, 1);
+    run(sim, 1.2);
     sim.kit.tool.triggerPrimaryStrike();
+    run(sim, sim.kit.tool.impactDelaySec + 2 * DT);
     t.check('Tier 2면 피해가 들어감', pack.currentDurability < pack.maxDurability, `${pack.currentDurability}/${pack.maxDurability}`);
 
     // Legs를 깨고 원석이 날아오기 전에 귀환 → 원래 좌표 재스폰

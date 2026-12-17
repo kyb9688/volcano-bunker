@@ -1,0 +1,473 @@
+/**
+ * 대규모 개편 패치 자동 검증 (Node·브라우저 공용, DOM·WebGL 불필요).
+ * 실제 Rapier 물리 + 드론 리그 + 외부 원정(지각 타일 포함) + 해머 도구를 고정 틱으로 돌려 수치로 확인한다.
+ *  1. 바닥 전면 지각 타일: 1-A/B/C 빈틈 없는 1.1m 격자, 두께 0.20~0.26(평균 0.22), 구역별 수
+ *  2. 타일 단차 등반: maxStepHeight 0.28 오토스텝 + 카메라 상하 속도 상한 (프레임당 < 1.5cm)
+ *  3. 타일 파괴 → TileClearedEvent + VolcanicTileGridRegistry 상태·잔디 후보 조회, 드롭
+ *  4. 해머 4단계 타임라인: 클릭 → 0.16s 판정, 주기 1/HPS, 입력 버퍼 0.20s
+ *  5. 타격 손맛: Pitch·Roll 펀치, 파쇄 흔들림·FOV 펀치, ImpactFlashLight, 타일 찌그러짐, 파편 12~16·불씨 ≥ 20
+ *  6. 조준 보정: Pitch 0° ~ −28°에서 0.9~2.3m 앞 타일 우선
+ *  7. 설정·팔레트·콘솔 유도·라벨 교차 검증
+ */
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import type { ILogger } from '../Core/Contracts/CommonTypes.ts';
+import { EventBus } from '../Core/Events/EventBus.ts';
+import type { GameEventMap, HammerImpactEvent, TileClearedEvent } from '../Core/Events/GameEvents.ts';
+import { evaluateFormula } from '../Core/Formulas/FormulaDefinition.ts';
+import { HammerEasing, evaluateHammerTimeline, isWithinInputBuffer } from '../Core/Formulas/HarvestFormulas.ts';
+import { GameState } from '../Core/StateMachine/GameState.ts';
+import { GameStateManager } from '../Core/StateMachine/GameStateManager.ts';
+import { RigRegistry } from '../Core/StateMachine/RigRegistry.ts';
+import { StatePolicyBinder } from '../Core/StateMachine/StatePolicyBinder.ts';
+import { loadBunkerHangarConfig } from '../Data/Configs/BunkerHangarConfig.ts';
+import { loadChiselHarvestConfig } from '../Data/Configs/ChiselHarvestConfig.ts';
+import { findUpgrade, loadStage1BalanceConfig, maxZoneHeatMultiplier } from '../Data/Configs/ConfigLoader.ts';
+import { loadConsoleGuidanceConfig } from '../Data/Configs/ConsoleGuidanceConfig.ts';
+import { MAX_TILE_TOP_METERS, findCrustTileType, loadCrustTileConfig } from '../Data/Configs/CrustTileConfig.ts';
+import { loadDroneRigConfig } from '../Data/Configs/DroneRigConfig.ts';
+import { loadExosuitPartsConfig } from '../Data/Configs/ExosuitPartsConfig.ts';
+import { loadExteriorZonesConfig } from '../Data/Configs/ExteriorZonesConfig.ts';
+import { loadUpgradesConfig } from '../Data/Configs/UpgradesConfig.ts';
+import { loadVolcanicNodesConfig } from '../Data/Configs/VolcanicNodeConfig.ts';
+import { RawMaterialType, RigStage } from '../Data/Enums/index.ts';
+import { BunkerInventory } from '../Data/Models/BunkerInventory.ts';
+import { CargoHold } from '../Data/Models/CargoHold.ts';
+import { PartProgressModel } from '../Data/Models/PartProgressModel.ts';
+import { VolcanicPaletteTokens } from '../Data/VisualTokens/VolcanicPaletteTokens.ts';
+import { Stage1HarvestKit, readAimPose } from '../Harvest/Stage1HarvestKit.ts';
+import type { CrustTile } from '../Harvest/Tiles/VolcanicCrustTileField.ts';
+import { DroneRig } from '../Rigs/Drone/DroneRig.ts';
+import { FpvEffectState } from '../Rigs/Drone/Fpv/FpvEffectState.ts';
+import { EXTERIOR_DRONE_SPAWN, buildExteriorExpedition, partFieldOrigins } from '../World/ExteriorExpedition.ts';
+import type { ExteriorExpedition } from '../World/ExteriorExpedition.ts';
+import { buildExteriorLayout, evaluateGroundHeight } from '../World/Terrain/ExteriorLayout.ts';
+import { CaptureLogger, TestCase, buildReport, finishTest } from './VerifierKit.ts';
+import type { TestResult, VerificationReport } from './VerifierKit.ts';
+
+const DT = 1 / 60;
+const droneConfig = loadDroneRigConfig();
+const balance = loadStage1BalanceConfig();
+const chisel = loadChiselHarvestConfig();
+const nodesConfig = loadVolcanicNodesConfig();
+const zonesConfig = loadExteriorZonesConfig();
+const partsConfig = loadExosuitPartsConfig();
+const tileConfig = loadCrustTileConfig();
+const effectAt = (id: string, level = 1) => evaluateFormula(findUpgrade(balance, id).effectFormula, level);
+const TL = chisel.hammerTimeline;
+const JUICE = chisel.impactJuice;
+
+interface Sim {
+  readonly world: RAPIER.World;
+  readonly bus: EventBus<GameEventMap>;
+  readonly gsm: GameStateManager;
+  readonly rig: DroneRig;
+  readonly kit: Stage1HarvestKit;
+  readonly ex: ExteriorExpedition;
+  readonly cleared: TileClearedEvent[];
+  readonly impacts: HammerImpactEvent[];
+  time: number;
+  accumulator: number;
+}
+
+let cachedLayout: ReturnType<typeof buildExteriorLayout> | null = null;
+
+function createSim(): Sim {
+  const logger = new CaptureLogger();
+  const bus = new EventBus<GameEventMap>(logger);
+  const gsm = new GameStateManager(bus, logger);
+  const rigs = new RigRegistry(bus, logger);
+  new StatePolicyBinder(bus, gsm, rigs);
+  const world = new RAPIER.World({ x: 0, y: droneConfig.movement.gravity, z: 0 });
+  world.timestep = DT;
+  const scene = new THREE.Scene();
+  const rig = new DroneRig({ rapier: RAPIER, world, config: droneConfig, bus, parent: scene });
+  rigs.register(rig);
+  const cargo = new CargoHold(bus, 999);
+  const inventory = new BunkerInventory(bus);
+  const parts = new PartProgressModel(bus, logger, partFieldOrigins(partsConfig));
+  const effects = new FpvEffectState(bus, droneConfig, maxZoneHeatMultiplier(balance));
+  cachedLayout ??= buildExteriorLayout(zonesConfig, partsConfig, nodesConfig);
+  const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
+  const kit = new Stage1HarvestKit({
+    rapier: RAPIER,
+    world,
+    bus,
+    cargo,
+    balance,
+    chisel,
+    nodes: nodesConfig,
+    placements: cachedLayout.nodes,
+    aim: () => readAimPose(rig.getCameraAnchor().node, rig.cameraRig.pitch, aimBuffer),
+    droneCenter: (out) => out.copy(rig.interpolatedPosition),
+    punch: rig.cameraRig,
+    seed: 5,
+  });
+  scene.add(kit.root);
+  const ex = buildExteriorExpedition({
+    rapier: RAPIER,
+    world,
+    bus,
+    gsm,
+    zonesConfig,
+    partsConfig,
+    layout: cachedLayout,
+    kit,
+    crackStages: chisel.impactFeel.crackStages,
+    cargo,
+    inventory,
+    parts,
+    drone: rig,
+    overrides: effects.overrides,
+    effectAt: (id) => effectAt(id),
+    visuals: false,
+  });
+  scene.add(ex.root);
+  const sim: Sim = { world, bus, gsm, rig, kit, ex, cleared: [], impacts: [], time: 0, accumulator: 0 };
+  bus.subscribe('TileCleared', (e) => sim.cleared.push(e));
+  bus.subscribe('HammerImpact', (e) => sim.impacts.push(e));
+  kit.tool.setUpgradeLevel(1, 1);
+  rigs.activate(RigStage.Stage1_Drone, EXTERIOR_DRONE_SPAWN);
+  gsm.requestTransition(GameState.DRONE_LINK_TRANSITION);
+  gsm.requestTransition(GameState.DRONE_SORTIE_FPV);
+  world.step();
+  return sim;
+}
+
+function frame(sim: Sim, realDt = DT): void {
+  const simDt = sim.kit.consumeFrame(realDt);
+  sim.kit.beforePhysics(simDt, sim.time);
+  sim.accumulator += simDt;
+  while (sim.accumulator >= DT - 1e-9) {
+    sim.rig.fixedUpdate(DT);
+    sim.world.step();
+    sim.accumulator -= DT;
+  }
+  sim.rig.update(simDt, Math.max(0, sim.accumulator / DT), sim.time);
+  sim.kit.afterPhysics(simDt, sim.time);
+  sim.ex.update(simDt, realDt, sim.time, sim.rig.interpolatedPosition);
+  sim.time += simDt;
+}
+
+function run(sim: Sim, seconds: number, each?: () => boolean | void): void {
+  const n = Math.round(seconds / DT);
+  for (let i = 0; i < n; i++) {
+    frame(sim);
+    if (each?.() === true) return;
+  }
+}
+
+/** 타일 위(또는 맨땅 위)에 드론을 세운다. */
+function teleport(sim: Sim, x: number, z: number, yawDeg = 0, pitchDeg = 0): void {
+  const tile = sim.ex.tiles.tileAt(x, z);
+  const y = tile && !tile.isShattered ? tile.topY : evaluateGroundHeight(zonesConfig, x, z);
+  sim.rig.activateRig({ position: { x, y, z }, yawRad: THREE.MathUtils.degToRad(yawDeg), pitchRad: THREE.MathUtils.degToRad(pitchDeg) });
+  sim.rig.setMovementEnabled(true);
+  sim.world.step();
+  run(sim, 0.2);
+}
+
+/** 클릭 → 판정 프레임까지. 판정까지 걸린 실제 시간(초)을 돌려준다. */
+function strikeNow(sim: Sim): number {
+  const before = sim.kit.tool.stats.strikes;
+  sim.kit.tool.triggerPrimaryStrike();
+  let frames = 0;
+  while (frames < 120 && sim.kit.tool.stats.strikes === before) {
+    frame(sim);
+    frames++;
+  }
+  return frames * DT;
+}
+
+function waitReady(sim: Sim): void {
+  run(sim, 2, () => sim.kit.tool.swingPhase.phase === 'ready');
+}
+
+// ───────────── 1. 바닥 전면 지각 타일 ─────────────
+function testTileCoverage(): TestResult {
+  const t = new TestCase();
+  t.run('1', () => {
+    const sim = createSim();
+    const tiles = sim.ex.tiles;
+    const reg = sim.ex.tileRegistry;
+    const g = tileConfig.grid;
+    t.check('타일 수 > 0 (InstancedMesh 청크 병합)', tiles.count > 1000, `${tiles.count}칸 · 청크 ${tiles.chunkCount}개`);
+    t.equal('레지스트리 칸 수 = 타일 수 (TileCellState 1:1)', reg.size, tiles.count);
+    for (const zone of zonesConfig.zones) {
+      const c = reg.countByZone(zone.zoneId);
+      t.check(`${zone.zoneId} 타일 배치`, c.total > 200, `${c.total}칸`);
+    }
+    // 중앙 개척로와 구역 안쪽: 1.1m 격자 칸이 비지 않는다
+    let road = 0;
+    let roadHit = 0;
+    let inner = 0;
+    let innerHit = 0;
+    const padZ = -(g.hatchPadClearRadiusMeters + 1.2);
+    for (const zone of zonesConfig.zones) {
+      const z0 = Math.min(padZ, -zone.zRangeMeters[0] - 0.6);
+      const z1 = -zone.zRangeMeters[1] + 0.6;
+      for (let z = z0; z >= z1; z -= 0.37) {
+        for (let x = -zone.halfWidthMeters + 2.5; x <= zone.halfWidthMeters - 2.5; x += 0.41) {
+          const hit = tiles.tileAt(x, z) !== undefined;
+          if (Math.abs(x) < 1.4) {
+            road++;
+            if (hit) roadHit++;
+          }
+          inner++;
+          if (hit) innerHit++;
+        }
+      }
+    }
+    t.check('중앙 개척로 타일 덮임 ≥ 97%', roadHit / road >= 0.97, `${((roadHit / road) * 100).toFixed(1)}% (${roadHit}/${road})`);
+    t.check('구역 안쪽 타일 덮임 ≥ 85% (파츠·철탑·용암 균열·바위만 비움)', innerHit / inner >= 0.85, `${((innerHit / inner) * 100).toFixed(1)}%`);
+    // 격자 간격 = 타일 크기 (이음매 틈은 seamGap만)
+    const a = tiles.all[0];
+    const right = tiles.all.find((x) => x.placement.gridX === a.placement.gridX + 1 && x.placement.gridZ === a.placement.gridZ);
+    t.near(`이웃 타일 중심 간격 = ${g.tileSizeMeters}m`, right ? right.placement.x - a.placement.x : -1, g.tileSizeMeters, 1e-9);
+    const hs = tiles.all.map((x) => x.placement.heightMeters);
+    const mean = hs.reduce((s, h) => s + h, 0) / hs.length;
+    t.check(`두께 ${g.thicknessMinMeters}~${MAX_TILE_TOP_METERS}m (높이 지터 포함)`, hs.every((h) => h >= g.thicknessMinMeters - g.heightJitterMeters - 1e-9 && h <= MAX_TILE_TOP_METERS + 1e-9), `${Math.min(...hs).toFixed(3)} ~ ${Math.max(...hs).toFixed(3)}`);
+    t.near(`평균 두께 ≈ ${g.thicknessMeanMeters}m`, mean, g.thicknessMeanMeters, 0.01);
+    t.check('높이 지터 존재 (울퉁불퉁)', Math.max(...hs) - Math.min(...hs) > 0.03);
+    t.check('모든 칸 처음엔 COVERED_CRUST · vegetationStage 0', [...reg.all()].every((c) => c.surfaceState === 'COVERED_CRUST' && c.vegetationStage === 0));
+    // 특수 타일: 1-C로 갈수록 마그마
+    const magma = (zoneId: string) => tiles.all.filter((x) => x.placement.zoneId === zoneId && x.type.nodeTypeId === 'crust_tile_magma_vein').length;
+    t.check('마그마 광맥 타일: 1-C > 1-A', magma('ZONE_1C') > magma('ZONE_1A'), `1-A ${magma('ZONE_1A')} / 1-C ${magma('ZONE_1C')}`);
+    t.check('특수 타일 단서(주황 광맥·증기·고철) 종류 존재', ['obsidianVein', 'magmaVein', 'sulfurSteam', 'scrap'].every((cue) => tiles.all.some((x) => x.tileType.cue === cue)));
+    t.check('특수 광맥 타일은 targetKind special', tiles.all.filter((x) => x.tileType.cue === 'magmaVein').every((x) => x.targetKind === 'special'));
+    t.check('스캐너 마그마 광맥 대표 타일 (덩어리마다 1개)', tiles.clusterHeads('crust_tile_magma_vein').length > 0 && tiles.clusterHeads('crust_tile_magma_vein').length < magma('ZONE_1C') + magma('ZONE_1B') + magma('ZONE_1A'), `${tiles.clusterHeads('crust_tile_magma_vein').length}개`);
+  });
+  return finishTest('1', '바닥 전면 지각 타일 (1-A/B/C 빈틈 없는 1.1m 격자)', t);
+}
+
+// ───────────── 2. 타일 단차 등반 ─────────────
+function testClimb(): TestResult {
+  const t = new TestCase();
+  t.run('2', () => {
+    const sim = createSim();
+    t.near('드론 maxStepHeight = 0.28m', droneConfig.collider.maxStepHeight, 0.28, 1e-9);
+    t.check('타일 최대 높이 ≤ maxStepHeight (넘을 수 있음)', MAX_TILE_TOP_METERS <= droneConfig.collider.maxStepHeight);
+    // 해치 패드(맨땅)에서 출발해 타일 지대로 올라선다
+    teleport(sim, 0.2, -1.5, 0, 0);
+    let lastCam = sim.rig.cameraRig.lastTelemetry.cameraY;
+    let maxJump = 0;
+    let maxRise = 0;
+    run(sim, 6, () => {
+      sim.rig.setMoveInput({ forward: 1, right: 0 });
+      const tel = sim.rig.cameraRig.lastTelemetry;
+      maxJump = Math.max(maxJump, Math.abs(tel.cameraY - lastCam));
+      lastCam = tel.cameraY;
+      maxRise = Math.max(maxRise, sim.rig.rawColliderBottomY - evaluateGroundHeight(zonesConfig, sim.rig.interpolatedPosition.x, sim.rig.interpolatedPosition.z));
+      return sim.rig.interpolatedPosition.z < -24;
+    });
+    sim.rig.setMoveInput({ forward: 0, right: 0 });
+    t.check('타일 단차에 막히지 않고 −24m까지 전진', sim.rig.interpolatedPosition.z < -24, `z ${sim.rig.interpolatedPosition.z.toFixed(2)}`);
+    t.check('드론이 타일 윗면으로 올라섬 (지면보다 ≥ 0.18m)', maxRise >= 0.18, `${maxRise.toFixed(3)}m`);
+    t.check('프레임당 카메라 높이 변화 < 1.5cm (단차 흡수)', maxJump < 0.015, `${(maxJump * 100).toFixed(2)}cm`);
+    t.check(`카메라 상하 속도 상한 ${droneConfig.camera.maxVerticalSpeedMetersPerSec}m/s × 1/60s < 1.5cm`, droneConfig.camera.maxVerticalSpeedMetersPerSec * DT < 0.015);
+  });
+  return finishTest('2', '타일 단차 등반 + 카메라 댐핑 흡수', t);
+}
+
+// ───────────── 3. 타일 파괴 → TileCleared + 레지스트리 ─────────────
+function testTileCleared(): TestResult {
+  const t = new TestCase();
+  t.run('3', () => {
+    const sim = createSim();
+    const tool = sim.kit.tool;
+    const drops: Array<{ type: string; amount: number }> = [];
+    tool.onNodeShattered.subscribe((r) => drops.push(...r.drops.map((d) => ({ type: d.type, amount: d.amount }))));
+    teleport(sim, -5.5, -14, 0, -18);
+    const target = tool.currentTarget;
+    t.check('조준 대상 = 앞 바닥 타일', !!target && (target.node.targetKind === 'tile' || target.node.targetKind === 'special'), `${target?.node.nodeId} (${target?.node.targetKind})`);
+    const tile = target!.node as CrustTile;
+    const before = sim.ex.tileRegistry.get(tile.nodeId)!;
+    t.equal('파괴 전 COVERED_CRUST', before.surfaceState, 'COVERED_CRUST');
+    let guard = 0;
+    while (!tile.isShattered && guard++ < 8) {
+      strikeNow(sim);
+      waitReady(sim);
+    }
+    t.check('타일 파괴', tile.isShattered, `${guard}타`);
+    const ev = sim.cleared.find((e) => e.tileId === tile.nodeId);
+    t.check('TileClearedEvent 발행', !!ev);
+    t.near('worldCenter.x = 타일 중심', ev?.worldCenter.x ?? NaN, tile.placement.x, 1e-9);
+    t.near('worldCenter.z = 타일 중심', ev?.worldCenter.z ?? NaN, tile.placement.z, 1e-9);
+    const cell = sim.ex.tileRegistry.get(tile.nodeId)!;
+    t.equal('레지스트리 surfaceState = 타일 종류 설정값', cell.surfaceState, tile.tileType.surfaceAfter);
+    t.equal('canGrowGrass = 흙이 드러난 칸만', ev?.canGrowGrass, tile.tileType.canGrowGrass && tile.tileType.surfaceAfter === 'CLEARED_SOIL');
+    t.check('getClearedGrowableTiles() 반영', sim.ex.tileRegistry.getClearedGrowableTiles().some((c) => c.tileId === tile.nodeId) === (ev?.canGrowGrass ?? false));
+    t.check('충돌체 비활성 (드론이 흙바닥으로 내려감)', !tile.collider.isEnabled());
+    t.check('인스턴스 숨김', !sim.ex.tiles.instanceState(tile).visible);
+    t.check('드롭 발생 (슬래그·고철)', drops.some((d) => d.type === RawMaterialType.VolcanicSlag || d.type === RawMaterialType.CharredScrap), JSON.stringify(drops));
+    // 고철 타일 → EXPOSED_RUIN_FLOOR, 잔디 불가
+    const scrapType = findCrustTileType(tileConfig, tileConfig.roadTileTypeId)!;
+    t.equal('고철(도로) 타일 → EXPOSED_RUIN_FLOOR', scrapType.surfaceAfter, 'EXPOSED_RUIN_FLOOR');
+    t.equal('고철 타일 canGrowGrass = false', scrapType.canGrowGrass, false);
+    // 마그마 광맥 타일은 MagmaCrystal 드롭
+    const magmaNode = nodesConfig.nodes.find((n) => n.nodeTypeId === 'crust_tile_magma_vein')!;
+    t.check('마그마 광맥 타일 드롭 = MagmaCrystal', magmaNode.drops.some((d) => d.materialType === RawMaterialType.MagmaCrystal));
+    t.check('흑요석 광맥 타일 드롭 = RawObsidian', nodesConfig.nodes.find((n) => n.nodeTypeId === 'crust_tile_obsidian_vein')!.drops.some((d) => d.materialType === RawMaterialType.RawObsidian));
+    t.equal('타일은 재생성되지 않음 (출격 사이 상태 유지)', sim.ex.tileRegistry.cleared, sim.cleared.length);
+  });
+  return finishTest('3', '타일 파괴 → TileClearedEvent + VolcanicTileGridRegistry', t);
+}
+
+// ───────────── 4. 해머 4단계 타임라인 ─────────────
+function testTimeline(): TestResult {
+  const t = new TestCase();
+  t.run('4', () => {
+    t.near('공격 속도 Lv.1 = baseValue 1.0회/s', effectAt('ChiselAttackSpeed', 1), 1.0, 1e-12);
+    t.near('upgrades.config도 1.0', loadUpgradesConfig().upgrades.find((u) => u.upgradeId === 'ChiselAttackSpeed')!.baseValue, 1.0, 1e-12);
+    const tl = evaluateHammerTimeline(1.0, TL, 'crack');
+    t.near('A 장전 = clamp(0.11·(1/HPS), 0.065, 0.11) = 0.11s', tl.windupSec, 0.11, 1e-12);
+    t.near('B 스매시 0.05s', tl.strikeSec, 0.05, 1e-12);
+    t.near('클릭 → 판정 0.16s', tl.impactDelaySec, 0.16, 1e-12);
+    t.near('C 히트스톱(균열) 0.025s', tl.hitstopSec, 0.025, 1e-12);
+    t.near('D 재장전 = 1.0 − A − B − C', tl.recoverySec, 1.0 - 0.11 - 0.05 - 0.025, 1e-12);
+    t.near('A+B+C+D = 주기 1.0s', tl.windupSec + tl.strikeSec + tl.hitstopSec + tl.recoverySec, 1.0, 1e-12);
+    t.near('파쇄 히트스톱 0.05s', evaluateHammerTimeline(1.0, TL, 'shatter').hitstopSec, 0.05, 1e-12);
+    const fast = evaluateHammerTimeline(3, TL, 'shatter');
+    t.near('고속(3회/s) 장전 하한 0.065s', fast.windupSec, 0.065, 1e-12);
+    t.check('고속에서도 재장전 ≥ 0.08s', fast.recoverySec >= 0.08 - 1e-12, `${fast.recoverySec.toFixed(3)}s`);
+    t.check('입력 버퍼 0.20s', isWithinInputBuffer(0.19, TL.inputBufferSec) && !isWithinInputBuffer(0.21, TL.inputBufferSec));
+    t.check('easeOutCubic(0.5) > 0.5 (빨려 들 듯 장전)', HammerEasing.easeOutCubic(0.5) > 0.8);
+    t.check('easeInExpo(0.5) < 0.1 (끝에서 폭발)', HammerEasing.easeInExpo(0.5) < 0.1);
+    t.check('easeOutBack 오버슈트 (반동)', Math.max(...Array.from({ length: 50 }, (_, i) => HammerEasing.easeOutBack(i / 49))) > 1);
+
+    // 실제 도구: 클릭 → 판정 시간
+    const sim = createSim();
+    teleport(sim, 6, -20, 0, -18);
+    const delay = strikeNow(sim);
+    t.check('실측 클릭 → 판정 = 0.16s (±1프레임)', Math.abs(delay - 0.16) <= DT + 1e-9, `${delay.toFixed(4)}s`);
+    t.equal('판정 직후 재장전 단계', sim.kit.tool.swingPhase.phase, 'recovery');
+    t.check('HammerImpact 이벤트 발행', sim.impacts.length === 1 && sim.impacts[0].outcome !== 'whiff', JSON.stringify(sim.impacts[0]));
+  });
+  return finishTest('4', '해머 4단계 비대칭 타임라인 (A 장전 · B 스매시 · C 히트스톱 · D 재장전)', t);
+}
+
+// ───────────── 5. 타격 손맛 ─────────────
+function testJuice(): TestResult {
+  const t = new TestCase();
+  t.run('5', () => {
+    const sim = createSim();
+    const tool = sim.kit.tool;
+    teleport(sim, 5.5, -18, 0, -18);
+    const tile = tool.currentTarget!.node as CrustTile;
+    t.check('타일 조준', tile.targetKind === 'tile' || tile.targetKind === 'special', tile.nodeId);
+    // 균열 타격 직후(피해가 들어간 그 순간)의 찌그러짐을 잰다
+    let squashAtImpact = 1;
+    const unsubDamage = tool.onNodeDamaged.subscribe(() => {
+      squashAtImpact = Math.min(squashAtImpact, sim.ex.tiles.instanceState(tile).scaleY);
+    });
+    strikeNow(sim);
+    unsubDamage();
+    const cam = sim.rig.cameraRig.hammerJuiceState;
+    t.check(`균열: Pitch 펀치 ${JUICE.strikePitchDeg}°`, THREE.MathUtils.radToDeg(cam.pitchRad) <= JUICE.strikePitchDeg * 0.6, `${THREE.MathUtils.radToDeg(cam.pitchRad).toFixed(2)}°`);
+    t.check(`균열: Roll ±${JUICE.strikeRollDeg}°`, Math.abs(THREE.MathUtils.radToDeg(cam.rollRad)) >= JUICE.strikeRollDeg * 0.6, `${THREE.MathUtils.radToDeg(cam.rollRad).toFixed(2)}°`);
+    const flash = sim.kit.vfx.flashState;
+    t.equal(`ImpactFlashLight ${JUICE.flashColor}`, flash.color, JUICE.flashColor.toUpperCase());
+    t.check(`섬광 세기 ≈ ${JUICE.flashIntensity}`, flash.count >= 1 && flash.intensity > JUICE.flashIntensity * 0.5, flash.intensity.toFixed(2));
+    t.near(`타일 찌그러짐 scaleY → ${JUICE.tileSquashScaleY}`, squashAtImpact, JUICE.tileSquashScaleY, 1e-9);
+    run(sim, 0.12);
+    t.check('섬광 0.06s 뒤 꺼짐', !sim.kit.vfx.flashState.active);
+    run(sim, 1.2);
+    t.near('스프링 복귀 scaleY → 1', sim.ex.tiles.instanceState(tile).scaleY, 1, 0.01);
+    // 파쇄까지
+    waitReady(sim);
+    let guard = 0;
+    const trace: string[] = [];
+    while (!tile.isShattered && guard++ < 8) {
+      trace.push(`${tool.currentTarget?.node.nodeId ?? '없음'}:${tile.currentDurability}`);
+      strikeNow(sim);
+      if (!tile.isShattered) waitReady(sim);
+    }
+    t.check('타일 파쇄', tile.isShattered, trace.join(' → '));
+    const shake = sim.rig.cameraRig.hammerJuiceState;
+    t.check(`파쇄: Pitch 펀치 ${JUICE.shatterPitchDeg}°`, THREE.MathUtils.radToDeg(shake.pitchRad) <= JUICE.shatterPitchDeg * 0.6, `${THREE.MathUtils.radToDeg(shake.pitchRad).toFixed(2)}°`);
+    t.check(`파쇄: ${JUICE.shatterShakeDurationSec}s 흔들림 시작`, shake.shaking);
+    let fovPeak = 0;
+    run(sim, 0.2, () => {
+      fovPeak = Math.max(fovPeak, sim.rig.cameraRig.fovPunchOffsetDeg);
+    });
+    t.near(`FOV 펀치 72 → ${72 + JUICE.fovPunchDeg} → 72`, fovPeak, JUICE.fovPunchDeg, 0.25);
+    t.near('FOV 복귀', sim.rig.cameraRig.fovPunchOffsetDeg, 0, 1e-6);
+    t.check('흔들림 종료', !sim.rig.cameraRig.hammerJuiceState.shaking);
+    const shards = sim.kit.shards.lastBurstCount;
+    t.check(`파편 ${chisel.shatterPhysics.shardsPerNodeMin}~${chisel.shatterPhysics.shardsPerNodeMax}개 (명세 12~16)`, shards >= 12 && shards <= 16, `${shards}개`);
+    const burst = sim.kit.vfx.lastShatterBurst;
+    t.check('불씨 ≥ 20개 + 먼지', burst.embers >= 20 && burst.dust > 0, JSON.stringify(burst));
+    t.check('파쇄 HammerImpact = shatter', sim.impacts.at(-1)?.outcome === 'shatter');
+  });
+  return finishTest('5', '타격 손맛 (펀치·흔들림·FOV·섬광·찌그러짐·파편·불씨)', t);
+}
+
+// ───────────── 6. 조준 보정 ─────────────
+function testAimAssist(): TestResult {
+  const t = new TestCase();
+  t.run('6', () => {
+    const sim = createSim();
+    const tool = sim.kit.tool;
+    for (const pitch of [0, -10, -20, -28]) {
+      teleport(sim, -2.4, -60, 0, pitch);
+      const target = tool.currentTarget;
+      const eye = sim.rig.getCameraAnchor().node.getWorldPosition(new THREE.Vector3());
+      const d = target ? Math.hypot(target.point.x - eye.x, target.point.z - eye.z) : -1;
+      t.check(`Pitch ${pitch}°: 앞 바닥 타일 자동 조준`, !!target && (target.node.targetKind === 'tile' || target.node.targetKind === 'special'), `${target?.node.nodeId ?? '없음'}`);
+      t.check(`Pitch ${pitch}°: 수평 거리 ${chisel.targeting.tileReachMinMeters}~${chisel.targeting.tileReachMaxMeters}m`, d >= chisel.targeting.tileReachMinMeters - 0.56 && d <= chisel.targeting.tileReachMaxMeters + 0.56, `${d.toFixed(2)}m`);
+    }
+    teleport(sim, -2.4, -60, 0, 20);
+    t.equal('Pitch +20°(위를 봄): 대상 없음', tool.currentTarget, null);
+  });
+  return finishTest('6', '조준 보정 Pitch 0° ~ −28° · 0.9~2.3m 앞 타일 우선', t);
+}
+
+// ───────────── 7. 설정·팔레트·콘솔 유도·라벨 ─────────────
+function testConfigs(): TestResult {
+  const t = new TestCase();
+  t.run('cfg', () => {
+    const P = VolcanicPaletteTokens;
+    t.equal('하늘·안개 #3D241C ~ #6E3B26', `${P.AtmosphereAmber.hex.min}~${P.AtmosphereAmber.hex.max}`, '#3D241C~#6E3B26');
+    t.equal('주광 #FF9B54', P.LavaRimLight.hex.min, '#FF9B54');
+    t.equal('앰비언트 #4A2C24', P.EmberAmbient.hex.min, '#4A2C24');
+    t.equal('타일 #2B211F ~ #3A2B27', `${P.VolcanicCrustBasalt.hex.min}~${P.VolcanicCrustBasalt.hex.max}`, '#2B211F~#3A2B27');
+    t.check('타일 roughness 0.88', P.VolcanicCrustBasalt.pbr.roughness.min <= 0.88 && P.VolcanicCrustBasalt.pbr.roughness.max >= 0.88, JSON.stringify(P.VolcanicCrustBasalt.pbr.roughness));
+    t.equal('이음매·균열 #FF551A', P.CrustSeamEmber.hex.min, '#FF551A');
+    t.equal('흙 #6E4E37 ~ #7D5A40', `${P.ExposedSoil.hex.min}~${P.ExposedSoil.hex.max}`, '#6E4E37~#7D5A40');
+    t.equal('광맥 #FF5A1F ~ #FFB326', `${P.MoltenVeinGold.hex.min}~${P.MoltenVeinGold.hex.max}`, '#FF5A1F~#FFB326');
+    t.equal('시설 청록 #00E5FF / 산업 노랑 #F2B705', `${P.RestorationCyan.hex.min}/${P.IndustrialYellow.hex.min}`, '#00E5FF/#F2B705');
+    t.check('광맥 발광 1-C로 갈수록 강해짐', tileConfig.zoneVeinGlow.ZONE_1A < tileConfig.zoneVeinGlow.ZONE_1B && tileConfig.zoneVeinGlow.ZONE_1B < tileConfig.zoneVeinGlow.ZONE_1C);
+    // 차가운 회색 안개 금지: 대기색은 R > G > B (따뜻한 색)
+    const c = new THREE.Color(P.AtmosphereAmber.hex.max);
+    t.check('대기색이 따뜻한 색 (R > G > B)', c.r > c.g && c.g > c.b);
+
+    const gcfg = loadConsoleGuidanceConfig();
+    t.equal('콘솔 표지 문구', gcfg.marker.text, '드론 출격 콘솔 [E]');
+    t.near('표지 높이 = 콘솔 위 0.6m', gcfg.marker.heightAboveConsoleMeters, 0.6, 1e-12);
+    t.equal('바닥 유도 띠 #00E5FF', gcfg.strip.color.toUpperCase(), '#00E5FF');
+    const hc = loadBunkerHangarConfig();
+    const start = gcfg.strip.waypoints[0];
+    const end = gcfg.strip.waypoints[gcfg.strip.waypoints.length - 1];
+    const sp = hc.layout.startPose.position;
+    t.check('유도 띠 시작 = 스폰 발밑 (1.5m 이내)', Math.hypot(start[0] - sp[0], start[1] - sp[2]) <= 1.5, `${Math.hypot(start[0] - sp[0], start[1] - sp[2]).toFixed(2)}m`);
+    const cons = hc.layout.console;
+    const yaw = THREE.MathUtils.degToRad(cons.yawDeg);
+    const stand = [cons.position[0] + Math.sin(yaw) * cons.standDistanceMeters, cons.position[2] + Math.cos(yaw) * cons.standDistanceMeters];
+    t.check('유도 띠 끝 = 콘솔 조종석 (0.5m 이내)', Math.hypot(end[0] - stand[0], end[1] - stand[1]) <= 0.5, `${Math.hypot(end[0] - stand[0], end[1] - stand[1]).toFixed(2)}m`);
+    // 스폰 시선 Yaw = 콘솔 방향 (atan2)
+    const dx = cons.position[0] - sp[0];
+    const dz = cons.position[2] - sp[2];
+    const yawToConsole = THREE.MathUtils.radToDeg(Math.atan2(-dx, -dz));
+    t.near('스폰 Yaw = atan2(콘솔 방향)', hc.layout.startPose.yawDeg, yawToConsole, 0.5);
+    // 해머 출력 경고 라벨: 티어 2 요구 = Lv.4
+    t.equal('파츠 티어 2 요구 → 해머 출력 Lv.4', chisel.tierEvolution.tier2UnlockPowerLevel, 4);
+    t.check('타일 히트스톱 상한 0.06s 이하', TL.hitstopShatterSec <= 0.06 && TL.hitstopCrackSec <= TL.hitstopShatterSec);
+  });
+  return finishTest('cfg', '팔레트·콘솔 유도·라벨 설정 교차 검증', t);
+}
+
+export async function runOverhaulVerification(output: Pick<ILogger, 'info' | 'error'> = console): Promise<VerificationReport> {
+  await RAPIER.init();
+  const tests = [testTileCoverage(), testClimb(), testTileCleared(), testTimeline(), testJuice(), testAimAssist(), testConfigs()];
+  return buildReport('대규모 개편: 지각 타일·일체형 해머·HUD·콘솔 유도 검증', tests, output);
+}

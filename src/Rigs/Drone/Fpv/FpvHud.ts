@@ -4,15 +4,16 @@ import type { GameEventBus } from '../../../Core/Events/EventBus.ts';
 import type { Unsubscribe } from '../../../Core/Events/Signal.ts';
 import { GAME_STATE_POLICIES } from '../../../Core/StateMachine/GameState.ts';
 import type { DroneRigConfig } from '../../../Data/Configs/DroneRigConfig.ts';
+import { ProcessedCurrencyType } from '../../../Data/Enums/index.ts';
 import { VolcanicPaletteTokens } from '../../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 import { cardinalLabel, headingFromYaw, horizontalDistance, relativeBearing } from './CompassMath.ts';
-import { gaugeVisualState } from './FpvEffectState.ts';
+import { gaugeVisualState, heatBadge } from './FpvEffectState.ts';
 
 export interface FpvHudFrame {
   readonly camera: THREE.PerspectiveCamera;
   /** 드론(눈) 수평 위치. */
   readonly eyePosition: Vec3Like;
-  /** 드론 지면 접점 높이 (거리 보조선 투사 기준). */
+  /** 드론 지면 접점 높이. */
   readonly groundY: number;
   readonly yawRad: number;
   readonly timeSec: number;
@@ -27,20 +28,34 @@ export interface CompassReadout {
   readonly markerX: number;
 }
 
+/** 반응형 크로스헤어 상태 (검증·디버그 조회용). */
+export interface CrosshairReadout {
+  readonly locked: boolean;
+  readonly color: string;
+  readonly gapPx: number;
+  readonly hitmarkers: number;
+}
+
 const CYAN = VolcanicPaletteTokens.RestorationCyan.hex.min;
-const HEAT = VolcanicPaletteTokens.HeatDangerOrange.hex.min;
-const WHITE = VolcanicPaletteTokens.FacilityColdWhite.hex.min;
-const SLATE = VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min;
+const WHITE = '#F4F6F8';
+const LOCK_ORANGE = '#FF8A00';
+const ALERT_RED = '#FF3B1F';
+const PANEL_BG = 'rgba(14,17,22,0.86)';
+const INDUSTRIAL = VolcanicPaletteTokens.IndustrialYellow.hex.min;
 
 const COMPASS_WIDTH = 560;
 const COMPASS_TICK_STEP_DEG = 5;
-const BATTERY_ARC = { cx: 74, cy: 74, r: 56, startDeg: 135, sweepDeg: 270 } as const;
+const CROSS_GAP_IDLE = 7;
+const CROSS_GAP_LOCKED = 3.5;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
- * 다이제틱 FPV HUD. 원격 드론 카메라 피드 위에 겹친 계기 레이어.
- * 게이지·적재는 EventBus(GaugeState, CargoUpdated)만 구독해 갱신하고 게임 로직을 호출하지 않는다.
- * 나침반·거리 보조선은 매 프레임 카메라 자세로 다시 계산한다.
+ * 대규모 개편 FPV HUD. 원격 드론 카메라 피드 위 계기 레이어 (다이제틱 색감 + 고대비 가독성).
+ * - 거리 숫자·눈금(2.2m/1.5m) 삭제 → 반응형 크로스헤어 (대기 흰 점·얇은 십자 / 조준 시 주황(파츠 청록)으로 좁혀짐 / 타격 시 히트마커 킥).
+ * - 좌하단 배터리·열기 패널: 22px 이상 막대 + 큰 %, 구역 열기 배지(안전·고열·위험), 20% 이하 테두리·막대 #FF3B1F 깜빡임.
+ * - 우하단 적재 패널: 7 / 12 막대, 냉각제 [C] x2, 만재 시 "적재 완료 - 귀환" 주황 배지.
+ * - 상단 중앙 나침반: 청록 벙커 마커 "벙커 42m".
+ * 모든 값은 EventBus(GaugeState·CargoUpdated·ZoneHeatChanged·BunkerInventoryChanged·StrikeTargetChanged·HammerImpact)만 구독해 갱신한다.
  */
 export class FpvHud {
   readonly root: HTMLDivElement;
@@ -51,14 +66,16 @@ export class FpvHud {
   private readonly el: ReturnType<FpvHud['buildDom']>;
   private readonly tickPool: SVGLineElement[] = [];
   private readonly labelPool: SVGTextElement[] = [];
-  private readonly projected = new THREE.Vector3();
   private gaugeCurrent = 1;
   private gaugeMax = 1;
   private heatLoad = 0;
   private depleted = false;
   private cargoLoad = 0;
   private cargoMax = 1;
+  private coolant = 0;
   private targetNodeId: string | null = null;
+  private crosshairColor = WHITE;
+  private hitmarkers = 0;
   private compass: CompassReadout = { headingDeg: 0, bunkerRelativeDeg: 0, bunkerDistanceM: 0, bunkerOnStrip: true, markerX: 0 };
 
   constructor(container: HTMLElement, bus: GameEventBus, config: DroneRigConfig, bunkerHatchPosition: Vec3Like) {
@@ -84,11 +101,34 @@ export class FpvHud {
         this.cargoMax = e.maxCapacity;
         this.renderCargo();
       }),
-      // Step 3: 조준 대상이 잡히면 레티클이 시안으로 살짝 커진다 (다이제틱 피드백)
+      bus.subscribe('BunkerInventoryChanged', (e) => {
+        if (e.currency !== ProcessedCurrencyType.CoolantCartridge) return;
+        this.coolant = e.newAmount;
+        this.renderCargo();
+      }),
+      bus.subscribe('ZoneHeatChanged', (e) => {
+        const badge = heatBadge(e.heatMultiplier);
+        this.el.heatBadge.textContent = badge.text;
+        this.el.heatBadge.dataset.level = badge.level;
+      }),
+      // 조준 대상이 잡히면 크로스헤어가 주황(파츠는 청록)으로 바뀌며 안쪽으로 좁혀진다 (락온)
       bus.subscribe('StrikeTargetChanged', (e) => {
         this.targetNodeId = e.nodeId;
-        this.root.classList.toggle('is-target-locked', e.nodeId !== null);
-        this.root.classList.toggle('is-target-assist', e.mode === 'assist');
+        const locked = e.nodeId !== null;
+        this.crosshairColor = !locked ? WHITE : e.kind === 'part' ? CYAN : LOCK_ORANGE;
+        this.root.classList.toggle('is-target-locked', locked);
+        this.root.style.setProperty('--xh-color', this.crosshairColor);
+        this.root.style.setProperty('--xh-gap', `${locked ? CROSS_GAP_LOCKED : CROSS_GAP_IDLE}px`);
+      }),
+      // 타격 판정 순간: 히트마커가 바깥으로 튕긴다 (파괴는 더 크게, 튕김은 빨강)
+      bus.subscribe('HammerImpact', (e) => {
+        if (e.outcome === 'whiff') return;
+        this.hitmarkers++;
+        const el = this.el.hitmarker;
+        el.dataset.kind = e.outcome;
+        el.classList.remove('kick');
+        void el.offsetWidth;
+        el.classList.add('kick');
       }),
       // 적재함이 가득 찬 채 원석을 놓치면 적재 패널이 주황으로 깜빡인다
       bus.subscribe('CargoFull', () => {
@@ -101,6 +141,8 @@ export class FpvHud {
         this.setVisible(view === 'DroneFPV');
       }),
     );
+    this.root.style.setProperty('--xh-color', WHITE);
+    this.root.style.setProperty('--xh-gap', `${CROSS_GAP_IDLE}px`);
     this.renderGauge();
     this.renderCargo();
   }
@@ -113,7 +155,7 @@ export class FpvHud {
     return this.root.style.display !== 'none';
   }
 
-  /** 현재 레티클이 잡은 파괴 노드 ID (없으면 null). */
+  /** 현재 크로스헤어가 잡은 대상 ID (없으면 null). */
   get reticleTarget(): string | null {
     return this.targetNodeId;
   }
@@ -122,10 +164,14 @@ export class FpvHud {
     return this.compass;
   }
 
+  get crosshairReadout(): CrosshairReadout {
+    const locked = this.targetNodeId !== null;
+    return { locked, color: this.crosshairColor, gapPx: locked ? CROSS_GAP_LOCKED : CROSS_GAP_IDLE, hitmarkers: this.hitmarkers };
+  }
+
   update(frame: FpvHudFrame): void {
     if (!this.isVisible) return;
     this.updateCompass(frame);
-    this.updateRangeTicks(frame);
   }
 
   dispose(): void {
@@ -133,20 +179,17 @@ export class FpvHud {
     this.root.remove();
   }
 
-  // ───────────── 게이지·적재 (이벤트 구동) ─────────────
+  // ───────────── 배터리·적재 (이벤트 구동) ─────────────
 
   private renderGauge(): void {
     const state = gaugeVisualState(this.gaugeCurrent, this.gaugeMax, this.config.gaugeWarningRatio);
-    const arcLength = (BATTERY_ARC.r * Math.PI * BATTERY_ARC.sweepDeg) / 180;
-    this.el.battFill.setAttribute('stroke-dashoffset', String(arcLength * (1 - state.ratio)));
-    // CSS 규칙이 SVG 표현 속성보다 우선하므로 인라인 스타일로 칠한다
-    this.el.battFill.style.stroke = state.color;
-    this.el.battValue.textContent = `${Math.round(state.ratio * 100)}`;
-    this.el.battValue.setAttribute('fill', state.isWarning ? HEAT : WHITE);
+    const pct = Math.round(state.ratio * 100);
+    this.el.battFill.style.width = `${state.ratio * 100}%`;
+    this.el.battValue.textContent = `${pct}%`;
     this.el.heatFill.style.width = `${Math.round(Math.max(0, Math.min(1, this.heatLoad)) * 100)}%`;
-    this.el.heatFill.style.background = this.heatLoad > 0.75 ? HEAT : CYAN;
-    this.root.classList.toggle('is-warning', state.isWarning || this.depleted);
-    this.el.warning.textContent = this.depleted ? 'SIGNAL LOST // EMERGENCY RECALL' : 'THERMAL WARNING // RETURN TO HATCH';
+    const warning = state.isWarning || this.depleted;
+    this.root.classList.toggle('is-warning', warning);
+    this.el.warning.textContent = this.depleted ? '신호 두절 · 긴급 회수' : '배터리 부족 · 해치로 귀환';
   }
 
   private renderCargo(): void {
@@ -154,6 +197,8 @@ export class FpvHud {
     const full = this.cargoMax > 0 && this.cargoLoad >= this.cargoMax;
     this.el.cargoFill.style.width = `${ratio * 100}%`;
     this.el.cargoText.textContent = `${this.cargoLoad} / ${this.cargoMax}`;
+    this.el.coolant.textContent = `[C] 냉각제 x${this.coolant}`;
+    this.el.coolant.classList.toggle('empty', this.coolant <= 0);
     this.root.classList.toggle('is-cargo-full', full);
   }
 
@@ -203,7 +248,7 @@ export class FpvHud {
     this.el.marker.style.left = `${markerX}px`;
     this.el.marker.classList.toggle('pinned-left', !onStrip && relDeg < 0);
     this.el.marker.classList.toggle('pinned-right', !onStrip && relDeg > 0);
-    this.el.markerText.textContent = `BUNKER ${Math.round(distance)}m`;
+    this.el.markerText.textContent = `벙커 ${Math.round(distance)}m`;
     this.compass = { headingDeg: wrapDeg(headingDeg), bunkerRelativeDeg: relDeg, bunkerDistanceM: distance, bunkerOnStrip: onStrip, markerX };
   }
 
@@ -232,35 +277,9 @@ export class FpvHud {
     return label;
   }
 
-  // ───────────── 전방 투사 거리 보조선 ─────────────
-
-  /** 지면 위 전방 1.5m·2.2m 지점을 화면에 투사해 레티클 양옆 눈금 높이로 쓴다 (시선 Pitch에 따라 움직임). */
-  private updateRangeTicks(frame: FpvHudFrame): void {
-    const height = this.root.clientHeight || window.innerHeight;
-    const fx = -Math.sin(frame.yawRad);
-    const fz = -Math.cos(frame.yawRad);
-    const fpv = this.config.fpv;
-    const ys: number[] = [];
-    for (const d of [fpv.strikeRangeMinMeters, fpv.strikeRangeMaxMeters]) {
-      this.projected.set(frame.eyePosition.x + fx * d, frame.groundY, frame.eyePosition.z + fz * d).project(frame.camera);
-      ys.push(this.projected.z < 1 && Math.abs(this.projected.y) <= 1.2 ? (1 - (this.projected.y + 1) / 2) * height : Number.NaN);
-    }
-    const [near, far] = ys;
-    const visible = Number.isFinite(near) && Number.isFinite(far);
-    this.el.range.style.display = visible ? '' : 'none';
-    if (!visible) return;
-    const top = Math.min(near, far);
-    const bottom = Math.max(near, far);
-    this.el.range.style.top = `${top}px`;
-    this.el.range.style.height = `${Math.max(2, bottom - top)}px`;
-  }
-
   // ───────────── DOM ─────────────
 
   private buildDom() {
-    const fpv = this.config.fpv;
-    const arcLength = (BATTERY_ARC.r * Math.PI * BATTERY_ARC.sweepDeg) / 180;
-    const arcPath = describeArc(BATTERY_ARC.cx, BATTERY_ARC.cy, BATTERY_ARC.r, BATTERY_ARC.startDeg, BATTERY_ARC.sweepDeg);
     this.root.innerHTML = `
       <div class="fpv-link">DRN-01 <span class="rec"></span> FPV LINK <span class="bars"><i></i><i></i><i></i><i></i></span></div>
 
@@ -268,49 +287,41 @@ export class FpvHud {
         <svg width="${COMPASS_WIDTH}" height="40" viewBox="0 0 ${COMPASS_WIDTH} 40">
           <line class="baseline" x1="0" y1="36" x2="${COMPASS_WIDTH}" y2="36"/>
           <g class="ticks"></g>
-          <path class="caret" d="M ${COMPASS_WIDTH / 2 - 6} 40 L ${COMPASS_WIDTH / 2} 33 L ${COMPASS_WIDTH / 2 + 6} 40 Z"/>
+          <path class="caret" d="M ${COMPASS_WIDTH / 2 - 7} 40 L ${COMPASS_WIDTH / 2} 32 L ${COMPASS_WIDTH / 2 + 7} 40 Z"/>
         </svg>
         <div class="heading">N 000°</div>
         <div class="bunker-marker">
           <span class="arrow left">◀</span>
           <svg class="icon" width="22" height="16" viewBox="0 0 22 16">
-            <path d="M2 15 L2 8 Q11 0 20 8 L20 15 Z" fill="none" stroke-width="1.6"/>
-            <rect x="8" y="9" width="6" height="6" stroke-width="1.4" fill="none"/>
-            <line x1="11" y1="0.5" x2="11" y2="4" stroke-width="1.4"/>
+            <path d="M2 15 L2 8 Q11 0 20 8 L20 15 Z" fill="none" stroke-width="1.8"/>
+            <rect x="8" y="9" width="6" height="6" stroke-width="1.6" fill="none"/>
+            <line x1="11" y1="0.5" x2="11" y2="4" stroke-width="1.6"/>
           </svg>
           <span class="arrow right">▶</span>
-          <span class="label">BUNKER 0m</span>
+          <span class="label">벙커 0m</span>
         </div>
       </div>
 
-      <div class="fpv-reticle">
-        <svg width="64" height="64" viewBox="0 0 64 64">
-          <circle cx="32" cy="32" r="2.2"/>
-          <line x1="32" y1="14" x2="32" y2="24"/><line x1="32" y1="40" x2="32" y2="50"/>
-          <line x1="14" y1="32" x2="24" y2="32"/><line x1="40" y1="32" x2="50" y2="32"/>
-        </svg>
-      </div>
-      <div class="fpv-range">
-        <div class="bracket left"><span class="far">${fpv.strikeRangeMaxMeters.toFixed(1)}m</span><span class="near">${fpv.strikeRangeMinMeters.toFixed(1)}m</span></div>
-        <div class="bracket right"><span class="far">${fpv.strikeRangeMaxMeters.toFixed(1)}m</span><span class="near">${fpv.strikeRangeMinMeters.toFixed(1)}m</span></div>
+      <div class="fpv-crosshair">
+        <i class="dot"></i>
+        <i class="arm up"></i><i class="arm down"></i><i class="arm left"></i><i class="arm right"></i>
+        <div class="hitmarker"><i></i><i></i><i></i><i></i></div>
       </div>
 
-      <div class="fpv-warning">THERMAL WARNING // RETURN TO HATCH</div>
+      <div class="fpv-warning">배터리 부족 · 해치로 귀환</div>
 
-      <div class="fpv-battery plate">
-        <svg width="148" height="132" viewBox="0 0 148 132">
-          <path class="track" d="${arcPath}"/>
-          <path class="fill" d="${arcPath}" stroke-dasharray="${arcLength} ${arcLength}" stroke-dashoffset="0"/>
-          <text class="value" x="74" y="80" text-anchor="middle">100</text>
-          <text class="unit" x="74" y="98" text-anchor="middle">% BATT</text>
-        </svg>
-        <div class="heat"><span>HEAT</span><div class="bar"><div class="fill"></div></div></div>
+      <div class="fpv-battery hud-panel">
+        <div class="row"><span class="title">배터리</span><span class="value">100%</span></div>
+        <div class="bar big"><div class="fill"></div></div>
+        <div class="row heat-row"><span class="title small">열 부하</span><span class="heat-badge" data-level="safe">안전 1.0x</span></div>
+        <div class="bar thin"><div class="fill heat"></div></div>
       </div>
 
-      <div class="fpv-cargo plate">
-        <div class="row"><span class="title">CARGO</span><span class="value">0 / 0</span></div>
-        <div class="bar"><div class="fill"></div><div class="segments"></div></div>
-        <div class="full">CARGO FULL</div>
+      <div class="fpv-cargo hud-panel">
+        <div class="row"><span class="title">적재함</span><span class="value">0 / 0</span></div>
+        <div class="bar big"><div class="fill"></div><div class="segments"></div></div>
+        <div class="row"><span class="coolant">[C] 냉각제 x0</span></div>
+        <div class="full">적재 완료 - 귀환</div>
       </div>
     `;
     const q = <T extends Element>(selector: string) => {
@@ -323,26 +334,17 @@ export class FpvHud {
       headingText: q<HTMLDivElement>('.fpv-compass .heading'),
       marker: q<HTMLDivElement>('.bunker-marker'),
       markerText: q<HTMLSpanElement>('.bunker-marker .label'),
-      range: q<HTMLDivElement>('.fpv-range'),
+      hitmarker: q<HTMLDivElement>('.fpv-crosshair .hitmarker'),
       warning: q<HTMLDivElement>('.fpv-warning'),
-      battFill: q<SVGPathElement>('.fpv-battery .fill'),
-      battValue: q<SVGTextElement>('.fpv-battery .value'),
-      heatFill: q<HTMLDivElement>('.fpv-battery .heat .fill'),
+      battFill: q<HTMLDivElement>('.fpv-battery .bar.big .fill'),
+      battValue: q<HTMLSpanElement>('.fpv-battery .value'),
+      heatFill: q<HTMLDivElement>('.fpv-battery .fill.heat'),
+      heatBadge: q<HTMLSpanElement>('.fpv-battery .heat-badge'),
       cargoFill: q<HTMLDivElement>('.fpv-cargo .bar .fill'),
       cargoText: q<HTMLSpanElement>('.fpv-cargo .value'),
+      coolant: q<HTMLSpanElement>('.fpv-cargo .coolant'),
     };
   }
-}
-
-/** SVG 원호 경로 (시작 각, 시계 방향 sweep, 도 단위, 0° = 오른쪽). */
-function describeArc(cx: number, cy: number, r: number, startDeg: number, sweepDeg: number): string {
-  const toXY = (deg: number) => {
-    const rad = (deg * Math.PI) / 180;
-    return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
-  };
-  const [x1, y1] = toXY(startDeg);
-  const [x2, y2] = toXY(startDeg + sweepDeg);
-  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${sweepDeg > 180 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
 }
 
 function wrapDeg(deg: number): number {
@@ -357,84 +359,104 @@ function injectStyles(): void {
   const style = document.createElement('style');
   style.textContent = `
   .fpv-hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; color: ${WHITE};
-    font: 600 12px/1.2 Consolas, "D2Coding", "Courier New", monospace; letter-spacing: 0.08em;
-    text-shadow: 0 0 3px rgba(0,0,0,0.85), 0 1px 1px rgba(0,0,0,0.9); }
+    font: 700 13px/1.25 "Pretendard", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; letter-spacing: 0.02em;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.8); }
   .fpv-hud svg { overflow: visible; }
-  .fpv-hud .plate { background: linear-gradient(180deg, rgba(43,47,54,0.62), rgba(43,47,54,0.42));
-    border: 1px solid rgba(0,229,255,0.35); border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(240,248,255,0.04); }
+  .fpv-hud .hud-panel { background: ${PANEL_BG}; border: 2px solid rgba(244,246,248,0.22); border-radius: 6px;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
 
-  .fpv-link { position: absolute; top: 16px; left: 18px; font-size: 11px; color: ${CYAN}; opacity: 0.9; }
-  .fpv-link .rec { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: ${HEAT};
+  .fpv-link { position: absolute; top: 16px; left: 18px; font-size: 11px; color: ${CYAN}; opacity: 0.9;
+    font-family: Consolas, "D2Coding", monospace; }
+  .fpv-link .rec { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: ${ALERT_RED};
     margin: 0 4px; animation: fpv-blink 1.2s steps(2) infinite; }
   .fpv-link .bars i { display: inline-block; width: 3px; margin-left: 2px; background: ${CYAN}; vertical-align: bottom; }
   .fpv-link .bars i:nth-child(1) { height: 4px } .fpv-link .bars i:nth-child(2) { height: 6px }
   .fpv-link .bars i:nth-child(3) { height: 8px } .fpv-link .bars i:nth-child(4) { height: 10px }
 
-  .fpv-compass { position: absolute; top: 12px; left: 50%; width: ${COMPASS_WIDTH}px; height: 74px; transform: translateX(-50%);
-    background: linear-gradient(90deg, transparent, rgba(43,47,54,0.5) 15%, rgba(43,47,54,0.5) 85%, transparent); }
+  .fpv-compass { position: absolute; top: 10px; left: 50%; width: ${COMPASS_WIDTH}px; height: 78px; transform: translateX(-50%);
+    background: linear-gradient(90deg, transparent, ${PANEL_BG} 12%, ${PANEL_BG} 88%, transparent); border-radius: 6px; }
   .fpv-compass > svg { -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
     mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
-  .fpv-compass .baseline { stroke: ${CYAN}; stroke-opacity: 0.45; stroke-width: 1; }
-  .fpv-compass .tick { stroke: ${WHITE}; stroke-opacity: 0.75; stroke-width: 1.2; }
-  .fpv-compass text { fill: ${WHITE}; font-size: 10px; }
-  .fpv-compass text.cardinal { fill: ${CYAN}; font-size: 12px; font-weight: 700; }
-  .fpv-compass .caret { fill: ${CYAN}; }
-  .fpv-compass .heading { position: absolute; top: 42px; left: 50%; transform: translateX(-50%); color: ${CYAN}; font-size: 11px; }
-  .bunker-marker { position: absolute; top: 2px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center;
-    color: ${CYAN}; transition: none; }
-  .bunker-marker .icon { stroke: ${CYAN}; filter: drop-shadow(0 0 2px rgba(0,229,255,0.8)); background: rgba(43,47,54,0.7); padding: 2px 3px; border-radius: 2px; }
-  .bunker-marker .label { margin-top: 44px; font-size: 10px; white-space: nowrap; }
+  .fpv-compass .baseline { stroke: ${WHITE}; stroke-opacity: 0.35; stroke-width: 1; }
+  .fpv-compass .tick { stroke: ${WHITE}; stroke-opacity: 0.85; stroke-width: 1.5; }
+  .fpv-compass text { fill: ${WHITE}; font-size: 11px; font-weight: 700; }
+  .fpv-compass text.cardinal { fill: ${INDUSTRIAL}; font-size: 13px; font-weight: 800; }
+  .fpv-compass .caret { fill: ${WHITE}; }
+  .fpv-compass .heading { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); color: ${WHITE}; font-size: 12px; }
+  .bunker-marker { position: absolute; top: 2px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; color: ${CYAN}; }
+  .bunker-marker .icon { stroke: ${CYAN}; filter: drop-shadow(0 0 3px rgba(0,229,255,0.9)); background: rgba(14,17,22,0.95);
+    padding: 2px 3px; border-radius: 3px; border: 1px solid ${CYAN}; }
+  .bunker-marker .label { margin-top: 42px; font-size: 13px; font-weight: 800; white-space: nowrap; color: ${CYAN};
+    background: rgba(14,17,22,0.92); border: 1px solid rgba(0,229,255,0.6); border-radius: 4px; padding: 1px 6px; }
   .bunker-marker .arrow { display: none; position: absolute; top: 2px; font-size: 13px; }
   .bunker-marker.pinned-left .arrow.left { display: block; left: -18px; }
   .bunker-marker.pinned-right .arrow.right { display: block; right: -18px; }
-  .bunker-marker.pinned-left .label, .bunker-marker.pinned-right .label { color: ${HEAT}; }
   .fpv-hud.is-warning .bunker-marker { animation: fpv-blink 0.7s steps(2) infinite; }
 
-  .fpv-reticle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-  .fpv-reticle svg { stroke: ${CYAN}; stroke-width: 1.4; fill: ${CYAN}; filter: drop-shadow(0 0 2px rgba(0,0,0,0.9));
-    transition: transform 90ms ease-out, filter 90ms ease-out; }
-  .fpv-hud.is-target-locked .fpv-reticle svg { transform: scale(1.18); stroke-width: 1.8;
-    filter: drop-shadow(0 0 2px rgba(0,0,0,0.9)) drop-shadow(0 0 6px ${CYAN}); }
-  @keyframes fpv-cargo-alert { 0%, 100% { box-shadow: 0 0 0 rgba(255,77,26,0); } 20%, 60% { box-shadow: 0 0 16px rgba(255,77,26,0.9); border-color: #FF4D1A; } }
-  .fpv-hud.is-cargo-alert .fpv-cargo { animation: fpv-cargo-alert 0.9s ease-out; }
-  .fpv-range { position: absolute; left: 50%; width: 0; }
-  .fpv-range .bracket { position: absolute; top: 0; bottom: 0; width: 14px; border: 1.4px solid ${CYAN}; opacity: 0.9;
-    filter: drop-shadow(0 0 2px rgba(0,0,0,0.9)); }
-  .fpv-range .bracket.left { right: 56px; border-right: none; }
-  .fpv-range .bracket.right { left: 56px; border-left: none; }
-  .fpv-range .bracket span { position: absolute; font-size: 10px; color: ${CYAN}; white-space: nowrap; }
-  .fpv-range .bracket .far { top: -7px; } .fpv-range .bracket .near { bottom: -7px; }
-  .fpv-range .bracket.left span { right: 18px; } .fpv-range .bracket.right span { left: 18px; }
+  /* 반응형 크로스헤어: 흰 점 + 얇은 4방향 십자 (1px 어두운 외곽선), 조준 시 색이 바뀌며 안쪽으로 좁혀진다 */
+  .fpv-crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+  .fpv-crosshair i { position: absolute; display: block; background: var(--xh-color); box-shadow: 0 0 0 1px rgba(0,0,0,0.85);
+    transition: transform 110ms cubic-bezier(.2,1.6,.4,1), background-color 90ms linear; }
+  .fpv-crosshair .dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
+  .fpv-crosshair .arm { width: 2px; height: 8px; left: -1px; top: -4px; }
+  .fpv-crosshair .arm.left, .fpv-crosshair .arm.right { width: 8px; height: 2px; left: -4px; top: -1px; }
+  .fpv-crosshair .arm.up { transform: translateY(calc(-1 * (var(--xh-gap) + 4px))); }
+  .fpv-crosshair .arm.down { transform: translateY(calc(var(--xh-gap) + 4px)); }
+  .fpv-crosshair .arm.left { transform: translateX(calc(-1 * (var(--xh-gap) + 4px))); }
+  .fpv-crosshair .arm.right { transform: translateX(calc(var(--xh-gap) + 4px)); }
+  .fpv-hud.is-target-locked .fpv-crosshair .dot { width: 5px; height: 5px; left: -2.5px; top: -2.5px; }
+  .fpv-crosshair .hitmarker { position: absolute; left: 0; top: 0; opacity: 0; }
+  .fpv-crosshair .hitmarker i { width: 2px; height: 9px; left: -1px; top: -4.5px; background: ${WHITE}; transition: none; }
+  .fpv-crosshair .hitmarker i:nth-child(1) { transform: rotate(45deg) translateY(-11px); }
+  .fpv-crosshair .hitmarker i:nth-child(2) { transform: rotate(135deg) translateY(-11px); }
+  .fpv-crosshair .hitmarker i:nth-child(3) { transform: rotate(225deg) translateY(-11px); }
+  .fpv-crosshair .hitmarker i:nth-child(4) { transform: rotate(315deg) translateY(-11px); }
+  .fpv-crosshair .hitmarker[data-kind="shatter"] i { background: ${LOCK_ORANGE}; height: 12px; }
+  .fpv-crosshair .hitmarker[data-kind="blocked"] i { background: ${ALERT_RED}; }
+  @keyframes fpv-hitmarker { 0% { opacity: 1; transform: scale(0.75); } 35% { opacity: 1; transform: scale(1.35); } 100% { opacity: 0; transform: scale(1.6); } }
+  .fpv-crosshair .hitmarker.kick { animation: fpv-hitmarker 260ms cubic-bezier(.15,.9,.3,1) forwards; }
 
-  .fpv-warning { position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%); display: none;
-    padding: 6px 14px; color: ${HEAT}; border: 1px solid ${HEAT}; background: rgba(43,47,54,0.55); font-size: 14px; font-weight: 700;
-    letter-spacing: 0.16em; animation: fpv-blink 0.7s steps(2) infinite; }
+  .fpv-warning { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); display: none;
+    padding: 8px 18px; color: ${WHITE}; border: 2px solid ${ALERT_RED}; background: rgba(60,10,6,0.88); font-size: 17px; font-weight: 800;
+    border-radius: 6px; animation: fpv-blink 0.7s steps(2) infinite; }
   .fpv-hud.is-warning .fpv-warning { display: block; }
 
-  .fpv-battery { position: absolute; left: 22px; bottom: 22px; width: 148px; padding: 6px 0 10px; }
-  .fpv-battery .track { fill: none; stroke: rgba(240,248,255,0.16); stroke-width: 9; stroke-linecap: round; }
-  .fpv-battery .fill { fill: none; stroke: ${CYAN}; stroke-width: 9; stroke-linecap: round; transition: stroke-dashoffset 120ms linear; }
-  .fpv-battery .value { font-size: 30px; font-weight: 700; fill: ${WHITE}; }
-  .fpv-battery .unit { font-size: 10px; fill: ${CYAN}; letter-spacing: 0.12em; }
-  .fpv-hud.is-warning .fpv-battery { border-color: ${HEAT}; }
-  .fpv-hud.is-warning .fpv-battery .fill { animation: fpv-blink 0.7s steps(2) infinite; }
-  .fpv-battery .heat { display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 10px; }
-  .fpv-battery .heat .bar { flex: 1; height: 5px; background: rgba(240,248,255,0.14); }
-  .fpv-battery .heat .fill { height: 100%; width: 0; background: ${CYAN}; }
+  .fpv-hud .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .fpv-hud .title { font-size: 14px; color: rgba(244,246,248,0.82); }
+  .fpv-hud .title.small { font-size: 12px; }
+  .fpv-hud .bar { position: relative; background: rgba(244,246,248,0.12); border-radius: 3px; overflow: hidden; }
+  .fpv-hud .bar.big { height: 24px; margin: 6px 0 8px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.6); }
+  .fpv-hud .bar.thin { height: 8px; margin-top: 5px; }
+  .fpv-hud .bar .fill { height: 100%; width: 0; transition: width 120ms linear; }
 
-  .fpv-cargo { position: absolute; right: 22px; bottom: 22px; width: 220px; padding: 10px 12px 12px; }
-  .fpv-cargo .row { display: flex; justify-content: space-between; margin-bottom: 7px; }
-  .fpv-cargo .title { color: ${CYAN}; } .fpv-cargo .value { font-size: 14px; }
-  .fpv-cargo .bar { position: relative; height: 12px; background: rgba(240,248,255,0.12); }
-  .fpv-cargo .bar .fill { height: 100%; width: 0; background: linear-gradient(90deg, rgba(0,229,255,0.65), ${CYAN}); transition: width 160ms ease-out; }
+  .fpv-battery { position: absolute; left: 22px; bottom: 22px; width: 260px; padding: 10px 14px 12px; }
+  .fpv-battery .value { font-size: 30px; font-weight: 800; line-height: 1; }
+  .fpv-battery .bar.big .fill { background: linear-gradient(90deg, #00B8CC, ${CYAN}); }
+  .fpv-battery .fill.heat { background: linear-gradient(90deg, #FF9B54, #FF4D1A); }
+  .fpv-battery .heat-badge { font-size: 13px; font-weight: 800; padding: 2px 8px; border-radius: 4px; text-shadow: none; }
+  .fpv-battery .heat-badge[data-level="safe"] { background: #2E7D4F; color: #FFFFFF; }
+  .fpv-battery .heat-badge[data-level="hot"] { background: #FF8A00; color: #1A0E04; }
+  .fpv-battery .heat-badge[data-level="danger"] { background: ${ALERT_RED}; color: #FFFFFF; }
+  @keyframes fpv-alert-border { 50% { border-color: ${ALERT_RED}; box-shadow: 0 0 18px rgba(255,59,31,0.8); } }
+  .fpv-hud.is-warning .fpv-battery { border-color: rgba(255,59,31,0.5); animation: fpv-alert-border 0.7s steps(2) infinite; }
+  .fpv-hud.is-warning .fpv-battery .bar.big .fill { background: ${ALERT_RED}; animation: fpv-blink 0.7s steps(2) infinite; }
+  .fpv-hud.is-warning .fpv-battery .value { color: ${ALERT_RED}; }
+
+  .fpv-cargo { position: absolute; right: 22px; bottom: 22px; width: 260px; padding: 10px 14px 12px; }
+  .fpv-cargo .value { font-size: 26px; font-weight: 800; line-height: 1; }
+  .fpv-cargo .bar .fill { background: linear-gradient(90deg, #C99A04, ${INDUSTRIAL}); transition: width 160ms ease-out; }
   .fpv-cargo .bar .segments { position: absolute; inset: 0;
-    background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(43,47,54,0.9) 18px 20px); }
-  .fpv-cargo .full { display: none; margin-top: 7px; color: ${SLATE}; background: ${CYAN}; text-align: center;
-    font-weight: 700; letter-spacing: 0.2em; text-shadow: none; padding: 2px 0; }
-  .fpv-hud.is-cargo-full .fpv-cargo { border-color: ${CYAN}; box-shadow: 0 0 12px rgba(0,229,255,0.45); }
+    background: repeating-linear-gradient(90deg, transparent 0 19px, rgba(14,17,22,0.95) 19px 21px); }
+  .fpv-cargo .coolant { font-size: 14px; color: ${CYAN}; }
+  .fpv-cargo .coolant.empty { color: rgba(244,246,248,0.5); }
+  .fpv-cargo .full { display: none; margin-top: 8px; color: #1A0E04; background: #FF8A00; text-align: center;
+    font-size: 15px; font-weight: 800; text-shadow: none; padding: 4px 0; border-radius: 4px; animation: fpv-blink 1s steps(2) infinite; }
+  .fpv-hud.is-cargo-full .fpv-cargo { border-color: #FF8A00; box-shadow: 0 0 16px rgba(255,138,0,0.5); }
   .fpv-hud.is-cargo-full .fpv-cargo .full { display: block; }
+  @keyframes fpv-cargo-alert { 0%, 100% { box-shadow: 0 0 0 rgba(255,77,26,0); } 20%, 60% { box-shadow: 0 0 18px rgba(255,77,26,0.95); border-color: #FF4D1A; } }
+  .fpv-hud.is-cargo-alert .fpv-cargo { animation: fpv-cargo-alert 0.9s ease-out; }
 
-  @keyframes fpv-blink { 50% { opacity: 0.25; } }
+  @keyframes fpv-blink { 50% { opacity: 0.35; } }
   `;
   document.head.appendChild(style);
 }

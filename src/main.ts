@@ -64,6 +64,7 @@ import { Step7RestorationHarness } from './Debug/Step7RestorationHarness.ts';
 import { runStep7Verification } from './Debug/Step7RestorationVerifier.ts';
 import { Step8FinaleHarness } from './Debug/Step8FinaleHarness.ts';
 import { runStep8Verification } from './Debug/Step8FinaleVerifier.ts';
+import { runOverhaulVerification } from './Debug/OverhaulStage1Verifier.ts';
 import { GAME_STATE_POLICIES } from './Core/StateMachine/GameState.ts';
 import { STEP3_NODE_PLACEMENTS } from './Debug/Step3NodeField.ts';
 import { BUNKER_HATCH_POSITION, DRONE_SPAWN, buildTestRangePhysics } from './Debug/Step2TestRange.ts';
@@ -71,7 +72,9 @@ import { buildTestRangeVisuals } from './Debug/Step2TestRangeVisuals.ts';
 import { Stage1HarvestKit, readAimPose } from './Harvest/Stage1HarvestKit.ts';
 import { DroneRig } from './Rigs/Drone/DroneRig.ts';
 import { DroneViewmodel } from './Rigs/Drone/DroneViewmodel.ts';
-import { ExteriorHudLayer } from './Rigs/Drone/Fpv/ExteriorHudLayer.ts';
+import { ExteriorHudLayer, PART_LABELS, requiredHammerLevel } from './Rigs/Drone/Fpv/ExteriorHudLayer.ts';
+import { WorldSpaceLabelSystem } from './Rigs/Drone/Fpv/WorldSpaceLabelSystem.ts';
+import type { WorldLabelSpec } from './Rigs/Drone/Fpv/WorldSpaceLabelSystem.ts';
 import { FpvEffectState } from './Rigs/Drone/Fpv/FpvEffectState.ts';
 import { FpvHud } from './Rigs/Drone/Fpv/FpvHud.ts';
 import { FpvPostProcess } from './Rigs/Drone/Fpv/FpvPostProcess.ts';
@@ -79,11 +82,13 @@ import { DesktopInput } from './Rigs/Shared/DesktopInput.ts';
 import { EXTERIOR_DRONE_SPAWN, EXTERIOR_HATCH_POSITION, buildExteriorExpedition, partFieldOrigins } from './World/ExteriorExpedition.ts';
 import type { ExteriorExpedition } from './World/ExteriorExpedition.ts';
 import { buildExteriorLayout } from './World/Terrain/ExteriorLayout.ts';
+import { VolcanicAtmosphere } from './World/Atmosphere/VolcanicAtmosphere.ts';
+import { ConsoleGuidance } from './Bunker/Console/ConsoleGuidance.ts';
+import { loadConsoleGuidanceConfig } from './Data/Configs/ConsoleGuidanceConfig.ts';
 import './style.css';
 
 const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.1;
-const SKY = '#B4AFA6';
 
 async function boot(): Promise<void> {
   await RAPIER.init();
@@ -126,13 +131,13 @@ async function boot(): Promise<void> {
 
   // ── 월드 장면 ──
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 40, 420);
-  const hemi = new THREE.HemisphereLight('#F0F8FF', '#6B665D', 1.5);
+  // 대규모 개편 3: 호박·적갈색 화산 대기 + 기울어진 #FF9B54 주광 그림자 + #4A2C24 앰비언트
+  const hemi = new THREE.HemisphereLight('#FFFFFF', '#FFFFFF', 1.5);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#FFF6EA', 1.8);
-  sun.position.set(-30, 60, 20);
+  const sun = new THREE.DirectionalLight('#FFFFFF', 1.8);
   scene.add(sun);
+  const atmosphere = new VolcanicAtmosphere();
+  atmosphere.apply(scene, hemi, sun, renderer);
   const range = exterior ? null : buildTestRangeVisuals();
   if (range) scene.add(range.root);
 
@@ -157,8 +162,9 @@ async function boot(): Promise<void> {
   const viewmodelScene = new THREE.Scene();
   const viewmodelCamera = new THREE.PerspectiveCamera(droneConfig.camera.viewmodelFovDeg, camera.aspect, 0.01, 10);
   viewmodelScene.add(viewmodelCamera);
-  viewmodelScene.add(new THREE.HemisphereLight('#F0F8FF', '#5A554D', 1.3));
-  const viewmodelSun = new THREE.DirectionalLight('#FFF6EA', 2.2);
+  // 해머 팔은 외부 대기색으로 물들되 금속 형태가 읽히도록 약간 밝은 반구광을 쓴다
+  viewmodelScene.add(new THREE.HemisphereLight(atmosphere.hemisphereSky.clone().lerp(new THREE.Color('#FFFFFF'), 0.45), atmosphere.hemisphereGround, 1.5));
+  const viewmodelSun = new THREE.DirectionalLight(atmosphere.sunColor, 2.4);
   viewmodelSun.position.copy(sun.position).normalize();
   viewmodelScene.add(viewmodelSun);
   const viewmodel = new DroneViewmodel(droneConfig);
@@ -277,6 +283,10 @@ async function boot(): Promise<void> {
     pmrem.dispose();
     hangar.bindGlobalLights(hemi, sun, scene);
   }
+  // 대규모 개편 1: 시작 위치 → 드론 출격 콘솔 유도 (바닥 흐름 띠 + 스포트라이트 + 첫 출격 전 맥동 표지)
+  const consoleGuidance = hangar
+    ? new ConsoleGuidance({ config: loadConsoleGuidanceConfig(), bus, console: hangar.console, origin: hangar.origin, parent: scene })
+    : null;
 
   // ── 1단계 채굴: 파괴 노드 + 전방 투사 조준 + 공압 치즐 + 파편·원석 ──
   let chiselAudio: Stage1ChiselAudio | null = null;
@@ -289,7 +299,7 @@ async function boot(): Promise<void> {
     if (!step8Audio && audioRouter.inputNode) step8Audio = new Step8FinaleAndUpgradeAudio(ctx, audioRouter.inputNode);
   };
   const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
-  drone.cameraRig.punchRecoveryLambda = chiselConfig.impactFeel.cameraPunchRecoveryLambda;
+  drone.cameraRig.punchRecoveryLambda = chiselConfig.impactJuice.punchRecoveryLambda;
   const harvest = new Stage1HarvestKit({
     rapier: RAPIER,
     world,
@@ -335,7 +345,44 @@ async function boot(): Promise<void> {
         handoffToBunker: (kind) => link?.handoffToBunker(kind),
       })
     : null;
-  if (expedition) scene.add(expedition.root);
+  if (expedition) {
+    scene.add(expedition.root);
+    atmosphere.enableShadows(expedition.world.root);
+  }
+
+  // ── 대규모 개편: 월드 라벨 (귀환 해치·매몰 파츠·특수 광맥만, 조준 또는 18m 안) ──
+  const worldLabels = new WorldSpaceLabelSystem(hud.root, { showWithinMeters: 18, aimRadiusPx: 70, maxLabels: 6, aimMaxMeters: 35 });
+  if (expedition) {
+    const hatchLabel: WorldLabelSpec[] = [{ id: 'HATCH', position: { x: EXTERIOR_HATCH_POSITION.x, y: 1.5, z: EXTERIOR_HATCH_POSITION.z }, text: '벙커 귀환 해치', tone: 'cyan' }];
+    worldLabels.addProvider(() => hatchLabel);
+    worldLabels.addProvider(() => {
+      const aimedId = harvest.tool.currentTarget?.node.nodeId ?? null;
+      const out: WorldLabelSpec[] = [];
+      for (const node of harvest.field.all) {
+        if (!node.partId || node.isShattered) continue;
+        const short = node.requiredToolTier > harvest.tool.currentTier;
+        out.push({
+          id: node.nodeId,
+          position: { x: node.basePosition.x, y: node.basePosition.y + node.type.heightMeters + 0.9, z: node.basePosition.z },
+          text: `매몰 파츠 신호: ${PART_LABELS[node.partId] ?? node.partId}`,
+          tone: 'cyan',
+          warning: short ? `해머 출력 Lv.${requiredHammerLevel(node.requiredToolTier)} 필요` : null,
+          aimed: node.nodeId === aimedId,
+        });
+      }
+      const eye = drone.interpolatedPosition;
+      for (const tile of expedition.tiles.specialTilesNear(eye, 18, 4)) {
+        if (!tile.tileType.label) continue;
+        out.push({ id: tile.nodeId, position: { x: tile.placement.x, y: tile.topY + 0.45, z: tile.placement.z }, text: tile.tileType.label, tone: 'orange', aimed: tile.nodeId === aimedId });
+      }
+      const aimedTile = harvest.tool.currentTarget?.node;
+      if (aimedTile && aimedTile.targetKind === 'special' && !out.some((o) => o.id === aimedTile.nodeId)) {
+        const t = expedition.tiles.get(aimedTile.nodeId);
+        if (t?.tileType.label) out.push({ id: t.nodeId, position: { x: t.placement.x, y: t.topY + 0.45, z: t.placement.z }, text: t.tileType.label, tone: 'orange', aimed: true });
+      }
+      return out;
+    });
+  }
 
   // ── Step 5 양손 운반 + 시선 상호작용 + 콘솔 링크 전환 + Step 8 피날레 ──
   let finale: ExosuitBoardingFinaleController | null = null;
@@ -606,6 +653,7 @@ async function boot(): Promise<void> {
     const activeRigPos = exosuit?.isActive ? exosuit.interpolatedPosition : human?.isActive ? human.interpolatedPosition : null;
     const insideBunker = activeRigPos ? hangar?.containsWorldPoint(activeRigPos) ?? false : false;
     hangar?.update(dt, elapsed, insideBunker);
+    consoleGuidance?.update(dt, elapsed, camera.position);
 
     // 시점 감독: 피날레 원테이크 → 단말기 포커스 → 복원대 포커스 → 콘솔 전환 → 활성 기체의 눈 앵커
     const override = finale?.cameraOverride.active
@@ -668,6 +716,7 @@ async function boot(): Promise<void> {
     const eye = drone.getCameraAnchor().node;
     eye.updateWorldMatrix(true, false);
     eye.getWorldPosition(eyeWorld);
+    atmosphere.update(camera.position, drone.isActive ? drone.interpolatedPosition : camera.position, drone.isActive);
     drone.localHorizontalVelocity(localVelocity);
     viewmodel.update(simDt, {
       yawRate: drone.cameraRig.yawRate,
@@ -681,6 +730,7 @@ async function boot(): Promise<void> {
     range?.update(elapsed);
     exteriorHud.update(dt);
     hud.update({ camera, eyePosition: eyeWorld, groundY: drone.interpolatedGroundY, yawRad: drone.cameraRig.yaw, timeSec: elapsed });
+    if (hud.isVisible) worldLabels.update({ camera, eyePosition: eyeWorld });
     harness?.update();
     post.render(dt, elapsed);
   });
@@ -704,7 +754,9 @@ async function runVerifiers(): Promise<void> {
   const step7 = await runStep7Verification(console);
   await yieldTurn();
   const step8 = await runStep8Verification(console);
-  for (const report of [step1, step2, step3, step4, step5, step6, step7, step8]) if (!report.pass) showVerifierOverlay(report);
+  await yieldTurn();
+  const overhaul = await runOverhaulVerification(console);
+  for (const report of [step1, step2, step3, step4, step5, step6, step7, step8, overhaul]) if (!report.pass) showVerifierOverlay(report);
 }
 
 void boot();

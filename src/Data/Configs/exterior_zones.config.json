@@ -53,43 +53,38 @@
     {
       "zoneId": "ZONE_1A",
       "displayName": "화산재 외곽",
-      "zRangeMeters": [0.0, 45.0],
+      "zRangeMeters": [
+        0.0,
+        45.0
+      ],
       "halfWidthMeters": 22.0,
       "zoneHeatMultiplier": 1.0,
       "ambientHeatVfxIntensity": 0.0,
-      "nodeDistribution": {
-        "lava_blister_basic": 18,
-        "small_buried_debris": 8,
-        "hardened_obsidian_blister": 0
-      }
+      "nodeDistribution": {}
     },
     {
       "zoneId": "ZONE_1B",
       "displayName": "매몰 도로 · 변전 초입",
-      "zRangeMeters": [45.0, 100.0],
+      "zRangeMeters": [
+        45.0,
+        100.0
+      ],
       "halfWidthMeters": 26.0,
       "zoneHeatMultiplier": 1.6,
       "ambientHeatVfxIntensity": 0.28,
-      "nodeDistribution": {
-        "lava_blister_basic": 12,
-        "small_buried_debris": 10,
-        "hardened_obsidian_blister": 10
-      }
+      "nodeDistribution": {}
     },
     {
       "zoneId": "ZONE_1C",
       "displayName": "심층 열기 균열 초입",
-      "zRangeMeters": [100.0, 160.0],
+      "zRangeMeters": [
+        100.0,
+        160.0
+      ],
       "halfWidthMeters": 30.0,
       "zoneHeatMultiplier": 2.5,
       "ambientHeatVfxIntensity": 0.65,
-      "nodeDistribution": {
-        "lava_blister_basic": 6,
-        "small_buried_debris": 8,
-        "hardened_obsidian_blister": 16,
-        "magma_crystal_cluster": 8,
-        "sulfur_vent_node": 6
-      }
+      "nodeDistribution": {}
     }
   ]
 }

@@ -72,6 +72,55 @@ export const VolcanicPaletteTokens = Object.freeze({
     { min: '#00E5FF', max: '#00E5FF' },
     { roughness: { min: 0.3, max: 0.5 }, metallic: { min: 0, max: 0.2 }, emissive: true, defaultEmissiveIntensity: 1.0 },
   ),
+  // ───── 대규모 개편: 따뜻하고 강렬한 화산 대비 팔레트 ─────
+  AtmosphereAmber: token(
+    'AtmosphereAmber',
+    '하늘·원거리 안개: 스모키 앰버 / 적갈색 대기 (차가운 회색 안개 금지)',
+    { min: '#3D241C', max: '#6E3B26' },
+    { roughness: { min: 1, max: 1 }, metallic: { min: 0, max: 0 }, emissive: false, defaultEmissiveIntensity: NONE },
+  ),
+  LavaRimLight: token(
+    'LavaRimLight',
+    '주 조명: 따뜻한 용암 반사광 (경사진 방향광)',
+    { min: '#FF9B54', max: '#FF9B54' },
+    { roughness: { min: 0, max: 0 }, metallic: { min: 0, max: 0 }, emissive: false, defaultEmissiveIntensity: NONE },
+  ),
+  EmberAmbient: token(
+    'EmberAmbient',
+    '짙은 적갈 앰비언트 (반구광 바닥색)',
+    { min: '#4A2C24', max: '#4A2C24' },
+    { roughness: { min: 0, max: 0 }, metallic: { min: 0, max: 0 }, emissive: false, defaultEmissiveIntensity: NONE },
+  ),
+  VolcanicCrustBasalt: token(
+    'VolcanicCrustBasalt',
+    '미개척 화산 껍질 타일: 짙은 숯빛·검붉은 현무암',
+    { min: '#2B211F', max: '#3A2B27' },
+    { roughness: { min: 0.88, max: 0.88 }, metallic: { min: 0, max: 0.04 }, emissive: false, defaultEmissiveIntensity: NONE },
+  ),
+  CrustSeamEmber: token(
+    'CrustSeamEmber',
+    '타일 이음새 틈·균열 아래 은은한 주황빛 잔열',
+    { min: '#FF551A', max: '#FF551A' },
+    { roughness: { min: 0.6, max: 0.6 }, metallic: { min: 0, max: 0 }, emissive: true, defaultEmissiveIntensity: 1.0 },
+  ),
+  ExposedSoil: token(
+    'ExposedSoil',
+    '걷어낸 일반 토양: 따뜻한 황토·갈색 흙 (추후 잔디와 어울리는 톤)',
+    { min: '#6E4E37', max: '#7D5A40' },
+    { roughness: { min: 0.95, max: 1 }, metallic: { min: 0, max: 0 }, emissive: false, defaultEmissiveIntensity: NONE },
+  ),
+  MoltenVeinGold: token(
+    'MoltenVeinGold',
+    '특수 광맥 / 열기 구역: 강렬한 용암 주황·금빛 (HDR 발광)',
+    { min: '#FF5A1F', max: '#FFB326' },
+    { roughness: { min: 0.35, max: 0.5 }, metallic: { min: 0, max: 0 }, emissive: true, defaultEmissiveIntensity: 1.0 },
+  ),
+  IndustrialYellow: token(
+    'IndustrialYellow',
+    '인간 시설 산업 옐로우 (청록과 함께 붉은 화산 배경의 보색 대비)',
+    { min: '#F2B705', max: '#F2B705' },
+    { roughness: { min: 0.45, max: 0.55 }, metallic: { min: 0.1, max: 0.2 }, emissive: false, defaultEmissiveIntensity: NONE },
+  ),
   FacilityColdWhite: token(
     'FacilityColdWhite',
     '벙커 작업등, 정상 상태 LED',

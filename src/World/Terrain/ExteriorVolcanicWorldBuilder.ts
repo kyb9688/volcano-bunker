@@ -33,9 +33,12 @@ export interface ExteriorWorldOptions {
   readonly seed?: number;
 }
 
-/** 지형 색 범위 #B8B5AE ~ #CFCBC2 (명세값). */
-const ASH_DARK = new THREE.Color('#B8B5AE');
-const ASH_LIGHT = new THREE.Color('#CFCBC2');
+/** 대규모 개편 3: 지면 = 타일을 걷어낸 뒤 드러나는 갈색 흙 #6E4E37 ~ #7D5A40 (팔레트 토큰). */
+const ASH_DARK = new THREE.Color(VolcanicPaletteTokens.ExposedSoil.hex.min);
+const ASH_LIGHT = new THREE.Color(VolcanicPaletteTokens.ExposedSoil.hex.max);
+/** 경계 능선·원경 바위: 현무암 지각 토큰과 같은 어두운 적갈색 계열. */
+const RIDGE_HEX = VolcanicPaletteTokens.VolcanicCrustBasalt.hex.max;
+const DRIFT_HEX = VolcanicPaletteTokens.VolcanicCrustBasalt.hex.min;
 const ASPHALT_HEX = VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min; // #2B2F36
 const LINE_YELLOW_HEX = '#EAB308';
 const LAVA_HEX = VolcanicPaletteTokens.HeatDangerOrange.hex.min; // #FF4D1A
@@ -200,8 +203,8 @@ function buildGroundMesh(config: ExteriorZonesConfig, layout: ExteriorLayout, he
 function buildWalls(walls: readonly WallSegment[], rng: RandomSource): THREE.Group {
   const group = new THREE.Group();
   group.name = 'BoundaryWalls';
-  const ash = new THREE.MeshStandardMaterial({ color: '#A9A49B', roughness: 1, flatShading: true });
-  const basalt = new THREE.MeshStandardMaterial({ color: '#2E2C2B', roughness: 0.85, metalness: 0.05, flatShading: true });
+  const ash = new THREE.MeshStandardMaterial({ color: RIDGE_HEX, roughness: 0.95, flatShading: true });
+  const basalt = new THREE.MeshStandardMaterial({ color: DRIFT_HEX, roughness: 0.85, metalness: 0.05, flatShading: true });
   for (const w of walls) {
     // 상자 벽 대신 울퉁불퉁한 덩어리 여러 개로 능선을 쌓는다 (콜라이더는 상자 그대로)
     const lengthAxis = w.halfZ >= w.halfX ? 'z' : 'x';
@@ -235,7 +238,7 @@ function buildRoads(config: ExteriorZonesConfig, layout: ExteriorLayout): THREE.
   group.name = 'BuriedRoad';
   const asphalt = new THREE.MeshStandardMaterial({ color: ASPHALT_HEX, roughness: 0.78, metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2 });
   const line = new THREE.MeshStandardMaterial({ color: LINE_YELLOW_HEX, roughness: 0.6, emissive: LINE_YELLOW_HEX, emissiveIntensity: 0.05, polygonOffset: true, polygonOffsetFactor: -4 });
-  const ash = new THREE.MeshStandardMaterial({ color: '#C3BFB6', roughness: 1 });
+  const ash = new THREE.MeshStandardMaterial({ color: ASH_DARK, roughness: 1 });
   for (const r of layout.roads) {
     const y = evaluateGroundHeight(config, r.x, r.z) + 0.07;
     const slab = new THREE.Mesh(new THREE.PlaneGeometry(r.length, r.width).rotateX(-Math.PI / 2), asphalt);
@@ -323,13 +326,14 @@ function buildLavaStrips(config: ExteriorZonesConfig, layout: ExteriorLayout, ti
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -4,
-    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(LAVA_HEX) } },
+    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(LAVA_HEX) }, uGain: { value: 1 } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uColor;
+      uniform float uGain;
       varying vec2 vUv;
       void main() {
         // 균열 폭이 길이 방향으로 들쭉날쭉, 가운데가 가장 밝다
@@ -339,28 +343,35 @@ function buildLavaStrips(config: ExteriorZonesConfig, layout: ExteriorLayout, ti
         float flow = 0.75 + 0.25 * sin(vUv.x * 18.0 - uTime * 1.7);
         float taper = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
         vec3 col = mix(uColor * 0.55, mix(uColor, vec3(1.0, 0.85, 0.5), core * core * 0.5), core);
-        gl_FragColor = vec4(col * (1.2 + 0.5 * flow), core * taper);
+        gl_FragColor = vec4(col * (1.2 + 0.5 * flow) * uGain, core * taper);
       }`,
   });
   material.toneMapped = false;
   const crust = new THREE.MeshStandardMaterial({ color: '#3A3330', roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -1 });
+  const lastZone = config.zones[config.zones.length - 1];
+  const stripMaterials: THREE.ShaderMaterial[] = [];
   for (const s of layout.lavaStrips) {
     const y = evaluateGroundHeight(config, s.x, s.z) + 0.07;
+    // 대규모 개편 3: 1-C 깊은 곳으로 갈수록 균열이 더 강하게 빛난다 (구역 시작 1.0 → 끝 1.8)
+    const depth = Math.min(1, Math.max(0, (-s.z - lastZone.zRangeMeters[0]) / Math.max(1, lastZone.zRangeMeters[1] - lastZone.zRangeMeters[0])));
+    const stripMaterial = material.clone();
+    stripMaterial.uniforms.uGain.value = 1 + 0.8 * depth;
+    stripMaterials.push(stripMaterial);
     const edge = new THREE.Mesh(new THREE.PlaneGeometry(s.length * 1.04, s.width * 2.6).rotateX(-Math.PI / 2), crust);
     edge.position.set(s.x, y - 0.004, s.z);
     edge.rotation.y = s.yawRad;
     group.add(edge);
-    const strip = new THREE.Mesh(new THREE.PlaneGeometry(s.length, s.width * 1.6, 24, 1).rotateX(-Math.PI / 2), material);
+    const strip = new THREE.Mesh(new THREE.PlaneGeometry(s.length, s.width * 1.6, 24, 1).rotateX(-Math.PI / 2), stripMaterial);
     strip.position.set(s.x, y, s.z);
     strip.rotation.y = s.yawRad;
     strip.renderOrder = 1;
     group.add(strip);
-    const glow = new THREE.PointLight(LAVA_HEX, 2.2, 7, 2);
+    const glow = new THREE.PointLight(LAVA_HEX, 2.2 * (1 + 0.8 * depth), 7, 2);
     glow.position.set(s.x, y + 0.6, s.z);
     group.add(glow);
   }
   timed.push((t) => {
-    material.uniforms.uTime.value = t;
+    for (const m of stripMaterials) m.uniforms.uTime.value = t;
   });
   return group;
 }
@@ -413,7 +424,7 @@ function buildTransmissionPylon(config: ExteriorZonesConfig): THREE.Group {
   mast.rotation.x = -0.05;
   group.add(mast);
   group.position.set(PYLON_OFFSET_X, 0, lm.pylonZ);
-  const drift = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#BDB9B0', roughness: 1 }));
+  const drift = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: DRIFT_HEX, roughness: 1 }));
   drift.scale.set(5, 1.2, 5);
   group.add(drift);
   return group;
@@ -425,7 +436,7 @@ function buildCaldera(config: ExteriorZonesConfig, timed: Array<(t: number) => v
   const group = new THREE.Group();
   group.name = 'CalderaSilhouette';
   group.position.set(0, 0, lm.calderaZ);
-  const rock = new THREE.MeshStandardMaterial({ color: '#3B3634', roughness: 1, flatShading: true });
+  const rock = new THREE.MeshStandardMaterial({ color: DRIFT_HEX, roughness: 1, flatShading: true });
   const cone = new THREE.Mesh(new THREE.CylinderGeometry(38, 120, 70, 28, 3, true), rock);
   const p = cone.geometry.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < p.count; i++) {
