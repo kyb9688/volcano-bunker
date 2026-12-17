@@ -45,21 +45,21 @@
       "surfaceAfter": "CLEARED_SOIL",
       "canGrowGrass": true,
       "cue": "obsidianVein",
-      "label": "흑요석 광맥"
+      "label": null
     },
     {
       "nodeTypeId": "crust_tile_magma_vein",
       "surfaceAfter": "CLEARED_SOIL",
       "canGrowGrass": true,
       "cue": "magmaVein",
-      "label": "마그마 결정"
+      "label": null
     },
     {
       "nodeTypeId": "crust_tile_sulfur_vent",
       "surfaceAfter": "CLEARED_SOIL",
       "canGrowGrass": true,
       "cue": "sulfurSteam",
-      "label": "유황 분기공"
+      "label": null
     }
   ],
   "basicTileTypeId": "crust_tile_basic",

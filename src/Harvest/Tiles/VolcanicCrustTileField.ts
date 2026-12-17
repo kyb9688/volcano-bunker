@@ -16,6 +16,7 @@ import { TEMPLATE_STRIDE } from '../../World/Terrain/CrustTileLayout.ts';
 import type { CrustStoneLayout, CrustTilePlacement } from '../../World/Terrain/CrustTileLayout.ts';
 import type { HarvestTarget, HarvestTargetKind, HarvestTargetSource } from '../Nodes/HarvestTarget.ts';
 import { createCrustTileMaterial, CrustCellTextures, TILE_CUE_CODE } from './CrustTileMaterial.ts';
+import { CrustMineralProps } from './CrustMineralProps.ts';
 import { ImageSyncedCrustGrid } from './ImageSyncedCrustGrid.ts';
 import type { CrustTileUniforms } from './CrustTileMaterial.ts';
 
@@ -209,6 +210,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
   private readonly ruinIndex = new Map<CrustTile, number>();
   private readonly steam: { points: THREE.Points; alive: THREE.BufferAttribute; material: THREE.ShaderMaterial; index: Map<CrustTile, number> } | null = null;
   private readonly heatSmoke: HeatSmoke | null = null;
+  private readonly minerals: CrustMineralProps | null = null;
   private readonly visuals: boolean;
   private readonly matrix = new THREE.Matrix4();
   private readonly quat = new THREE.Quaternion();
@@ -315,6 +317,13 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       this.steam = this.buildSteam();
       this.heatSmoke = new HeatSmoke();
       this.root.add(this.heatSmoke.points);
+      // 특수 돌 윗면에 박힌 3D 광물 (라벨 없음)
+      this.minerals = new CrustMineralProps(
+        this.tiles
+          .filter((t) => t.tileType.cue !== 'none')
+          .map((t) => ({ key: t, host: { cue: t.tileType.cue, x: t.placement.x, z: t.placement.z, topY: t.topY, innerRadius: t.placement.innerRadius, seed: t.placement.seed } })),
+      );
+      this.root.add(this.minerals.root);
     }
   }
 
@@ -484,6 +493,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       this.dirtyHit = true;
     }
     this.heatSmoke?.detach(tile);
+    this.minerals?.hide(tile);
     if (this.ruinPlates) {
       const i = this.ruinIndex.get(tile);
       if (i !== undefined) {
@@ -585,6 +595,12 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       this.dirtyHit = false;
     }
     this.heatSmoke?.update(dt, this.timeSec);
+    this.minerals?.update(timeSec);
+  }
+
+  /** 검증·디버그: 광물 소품 (종류별 수, 이 돌에 박힌 소품이 있는지·숨었는지). */
+  mineralState(tile?: CrustTile): { counts: Record<string, number>; has: boolean; hidden: boolean } {
+    return { counts: this.minerals?.counts() ?? {}, has: tile ? (this.minerals?.has(tile) ?? false) : false, hidden: tile ? (this.minerals?.isHidden(tile) ?? true) : true };
   }
 
   dispose(): void {

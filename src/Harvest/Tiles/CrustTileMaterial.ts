@@ -71,9 +71,9 @@ export class CrustCellTextures {
  * - 조준: 그 돌의 베벨 테두리만 은은하게 밝아진다. 이음새 발광 없음.
  */
 export function createCrustTileMaterial(textures: CrustCellTextures): { material: THREE.MeshStandardMaterial; uniforms: CrustTileUniforms } {
-  // 원본 이미지가 어두운 편이라 따뜻한 태양·차가운 반구광 아래에서 드론·흙과 어울리게 1.4배 밝힌다
+  // 원본 이미지가 어두운 편이라 따뜻한 태양·차가운 반구광 아래에서 드론·흙과 어울리게 약 1.8배 밝히고 살짝 차갑게 맞춘다
   const material = new THREE.MeshStandardMaterial({ name: 'VolcanicCrustStone' });
-  material.color.setRGB(1.4, 1.36, 1.32);
+  material.color.setRGB(1.75, 1.76, 1.86);
   CrustPbrMaterialFactory.apply(material);
   const uniforms: CrustTileUniforms = { uTime: { value: 0 } };
   const extra = {
