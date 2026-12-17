@@ -36,40 +36,76 @@ export class Stage1ChiselAudio {
     for (let i = 0; i < length; i++) data[i] = this.rng() * 2 - 1;
   }
 
-  /** '톡!': 짧은 금속 임팩트(900 → 320Hz, 0.045s) + 압축 공기 배출 잡음(1800Hz 대역, 0.035s), ±8% 피치 흔들림. */
-  playChiselStrike(crackStage: 1 | 2, when = this.ctx.currentTime): void {
+  /**
+   * 수정사항 #2: 금속 해머가 단단한 현무암을 내리치는 소리 (140Hz 하이패스 통로 그대로, 초저음 없음).
+   * 층: ① 날카로운 어택 트랜지언트(초고역 클릭 6ms) ② 금속 클랭크(비조화 배음 1 : 2.76 : 5.40, 0.12~0.2s 울림)
+   * ③ 바삭한 암석 크랙 알갱이(2~5kHz, 단계가 깊을수록 많고 크게) ④ 짧은 몸통 타격(260 → 170Hz)
+   * ⑤ 3단계: 갈라진 틈에서 새는 열기 '쉬익' 꼬리.
+   */
+  playChiselStrike(crackStage: 1 | 2 | 3, when = this.ctx.currentTime): void {
     const j = this.jitter();
-    const bright = crackStage === 2 ? 1.06 : 1;
-    const peak = crackStage === 2 ? 0.62 : 0.5;
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(900 * j * bright, when);
-    osc.frequency.exponentialRampToValueAtTime(320 * j * bright, when + 0.045);
-    this.envelope(osc, when, 0.002, 0.045, peak);
-    // 금속 배음 (짧은 삼각파)
-    const ping = this.ctx.createOscillator();
-    ping.type = 'triangle';
-    ping.frequency.setValueAtTime(2700 * j * bright, when);
-    this.envelope(ping, when, 0.001, 0.03, peak * 0.22);
-    this.noiseBurst(when, 0.035, 'bandpass', 1800 * j, 1.3, peak * 0.55);
-  }
-
-  /** '바사삭!': 다중 파편 크랙 잡음 버스트(0.14s) + 유리·세라믹 파열 핑 3음(2200~3800Hz) + 압축 공기 릴리즈 '칙!'. */
-  playNodeShatter(when = this.ctx.currentTime): void {
-    // 잘게 부서지는 크랙: 0.14초 안에 짧은 잡음 알갱이 7개
-    for (let i = 0; i < 7; i++) {
-      const t = when + (i / 7) * 0.14 + this.rng() * 0.012;
-      this.noiseBurst(t, 0.018 + this.rng() * 0.02, 'bandpass', 1500 + this.rng() * 3200, 1.6, 0.42 * (1 - i / 9));
-    }
-    this.noiseBurst(when, 0.14, 'highpass', 900, 0.7, 0.3);
-    for (let i = 0; i < 3; i++) {
+    const depth = crackStage - 1; // 0 ~ 2
+    // ① 어택 트랜지언트
+    this.noiseBurst(when, 0.006, 'highpass', 6500, 0.7, 0.55);
+    // ② 금속 클랭크
+    for (const [ratio, peak, decay] of [[1, 0.36, 0.2], [2.76, 0.2, 0.13], [5.4, 0.1, 0.07], [8.93, 0.045, 0.04]] as const) {
       const osc = this.ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(2200 + this.rng() * 1600, when + i * 0.012);
-      this.envelope(osc, when + i * 0.012, 0.001, 0.22 + this.rng() * 0.08, 0.16);
+      osc.frequency.setValueAtTime(640 * ratio * j, when);
+      osc.frequency.exponentialRampToValueAtTime(640 * ratio * j * 0.985, when + decay);
+      this.envelope(osc, when, 0.0015, decay, peak);
     }
-    // '칙!' 압축 공기 릴리즈
-    this.noiseBurst(when + 0.05, 0.18, 'bandpass', 4500, 0.8, 0.22, 0.03);
+    // ③ 암석 크랙 알갱이
+    const grains = 3 + depth * 3;
+    for (let i = 0; i < grains; i++) {
+      const t = when + 0.004 + (i / grains) * (0.035 + depth * 0.02) + this.rng() * 0.006;
+      this.noiseBurst(t, 0.01 + this.rng() * 0.014, 'bandpass', 2000 + this.rng() * 3000, 2.2, (0.3 + depth * 0.1) * (1 - i / (grains + 2)));
+    }
+    // ④ 몸통 타격
+    const body = this.ctx.createOscillator();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(260 * j, when);
+    body.frequency.exponentialRampToValueAtTime(170 * j, when + 0.06);
+    this.envelope(body, when, 0.002, 0.07, 0.42);
+    // ⑤ 깊은 균열의 열기 꼬리
+    if (crackStage >= 3) this.noiseBurst(when + 0.05, 0.26, 'highpass', 4200, 0.6, 0.12, 0.03);
+  }
+
+  /**
+   * 4타째 파열음 '콰직-바사삭!': 클랭크 + 큰 크랙 팝 + 잘게 부서지는 알갱이 12개(0.2s) + 흩어지는 돌 부스러기 딸깍 소리
+   * + 바위가 갈라지며 새는 압축 증기 '치익'.
+   */
+  playNodeShatter(when = this.ctx.currentTime): void {
+    const j = this.jitter();
+    this.noiseBurst(when, 0.008, 'highpass', 6000, 0.7, 0.7);
+    for (const [ratio, peak, decay] of [[1, 0.4, 0.24], [2.76, 0.22, 0.15], [5.4, 0.12, 0.08]] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(600 * ratio * j, when);
+      this.envelope(osc, when, 0.0015, decay, peak);
+    }
+    // 큰 크랙 팝
+    this.noiseBurst(when + 0.004, 0.05, 'bandpass', 1400, 0.9, 0.62);
+    const body = this.ctx.createOscillator();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(240 * j, when);
+    body.frequency.exponentialRampToValueAtTime(150, when + 0.1);
+    this.envelope(body, when, 0.002, 0.11, 0.5);
+    // 잘게 부서지는 크랙
+    for (let i = 0; i < 12; i++) {
+      const t = when + 0.02 + (i / 12) * 0.2 + this.rng() * 0.012;
+      this.noiseBurst(t, 0.012 + this.rng() * 0.02, 'bandpass', 1600 + this.rng() * 3800, 1.8, 0.4 * (1 - i / 14));
+    }
+    // 흩어진 돌 부스러기가 바닥에 떨어지는 딸깍 소리
+    for (let i = 0; i < 6; i++) {
+      const t = when + 0.16 + this.rng() * 0.32;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(2400 + this.rng() * 2400, t);
+      this.envelope(osc, t, 0.001, 0.025, 0.07);
+    }
+    // '치익' 압축 증기
+    this.noiseBurst(when + 0.06, 0.24, 'bandpass', 4500, 0.8, 0.24, 0.03);
   }
 
   /** 맑은 결정 수거 차임 (1100Hz에서 연속 수거마다 반음씩 상승). */
@@ -129,10 +165,12 @@ export class Stage1ChiselAudio {
     src.stop(when + 0.11);
   }
 
-  /** Phase D 증기 배출 '치익': 고역 잡음 0.32s, 천천히 사그라든다. */
+  /** Phase D 증기 배출 '치익': 고역 잡음 0.36s, 천천히 사그라든다. */
   playSteamVent(when = this.ctx.currentTime): void {
-    this.noiseBurst(when, 0.32, 'highpass', 3800 * this.jitter(), 0.6, 0.2, 0.015);
-    this.noiseBurst(when, 0.2, 'bandpass', 6800, 0.9, 0.1, 0.01);
+    // 수정사항 #2: 반동 때 압축 증기 '치익!' (어택을 또렷하게, 꼬리를 길게)
+    this.noiseBurst(when, 0.36, 'highpass', 3800 * this.jitter(), 0.6, 0.28, 0.008);
+    this.noiseBurst(when, 0.22, 'bandpass', 6800, 0.9, 0.14, 0.006);
+    this.noiseBurst(when + 0.02, 0.12, 'bandpass', 2600, 1.2, 0.08, 0.01);
   }
 
   /** Phase D 피스톤 재장전 '철컥': 두 번 맞물리는 금속 클릭 (1900·2600Hz). */
@@ -188,11 +226,22 @@ export class Stage1ChiselAudio {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(600, when);
     osc.frequency.exponentialRampToValueAtTime(2400, when + 0.42);
-    this.envelope(osc, when, 0.02, 0.42, 0.22);
+    // 수정사항 #2: 희미한 레이더 핑 (방향·근접도만 알려 준다)
+    this.envelope(osc, when, 0.02, 0.42, 0.11);
     const shimmer = this.ctx.createOscillator();
     shimmer.type = 'triangle';
     shimmer.frequency.setValueAtTime(3600, when + 0.3);
     this.envelope(shimmer, when + 0.3, 0.01, 0.5, 0.06);
+  }
+
+  /** 수정사항 #2: 매몰 파츠 발견 '띠링' (두 음 맑은 차임, 금속성 배음). */
+  playPartDiscovered(when = this.ctx.currentTime): void {
+    for (const [f, t, g] of [[1318.5, 0, 0.2], [1975.5, 0.11, 0.18], [3951, 0.11, 0.04]] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, when + t);
+      this.envelope(osc, when + t, 0.005, 0.7, g);
+    }
   }
 
   /** 냉각제 '치익-': 고역 잡음 0.6s, 서서히 잦아듦. */

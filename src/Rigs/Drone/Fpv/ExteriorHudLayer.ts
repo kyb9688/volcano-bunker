@@ -74,7 +74,8 @@ export class ExteriorHudLayer {
       }),
       bus.subscribe('StrikeBlocked', (e) => this.flashCenter(`해머 출력 Lv.${requiredHammerLevel(e.requiredTier)} 필요`, 1.2)),
       bus.subscribe('CoolantUsed', (e) => this.flashToast(`냉각제 주입 · 배터리 +${e.restoredGauge.toFixed(0)} · 남은 카트리지 ${e.cartridgesLeft}`)),
-      bus.subscribe('ScannerPulse', (e) => this.flashToast(`스캔 ${e.radiusMeters.toFixed(0)}m · 신호 ${e.signalCount}`)),
+      bus.subscribe('ScannerPulse', (e) => this.flashToast(e.partHint ?? `스캔 ${e.radiusMeters.toFixed(0)}m · 금속 반응 없음`)),
+      bus.subscribe('SubsurfacePartDiscovered', () => this.flashToast('지면 아래에서 미확인 기계 파츠 발견!')),
       bus.subscribe('GaugeWarningEntered', () => this.flashCenter('배터리 부족 · 귀환 권장', 1.6)),
       bus.subscribe('SortieReturn', (e) => this.onReturn(e)),
       bus.subscribe('GameStateChanged', (e) => {

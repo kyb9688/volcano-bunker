@@ -92,13 +92,13 @@
   "lighting": {
     "bunkerHemisphereIntensity": 0.55,
     "bunkerSunIntensity": 0.12,
-    "exteriorHemisphereIntensity": 5.5,
-    "exteriorSunIntensity": 4.2,
+    "exteriorHemisphereIntensity": 1.35,
+    "exteriorSunIntensity": 2.6,
     "workLightIntensity": 26.0,
     "benchSpotIntensity": 90.0,
     "lightingBlendLambda": 6.0,
     "bunkerEnvironmentIntensity": 0.6,
-    "exteriorEnvironmentIntensity": 0.0
+    "exteriorEnvironmentIntensity": 0.7
   },
   "audio": {
     "footstepGain": 0.22,

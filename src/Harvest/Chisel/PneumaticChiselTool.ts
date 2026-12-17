@@ -57,10 +57,13 @@ export interface HammerJuice {
 export interface ImpactPunchReceiver {
   applyImpactPunch(backMeters: number, pitchUpRad: number): void;
   applyHammerJuice?(juice: HammerJuice): void;
+  /** 수정사항 #2: 백스윙 동안 카메라를 pitchRad만큼 따라 올렸다가 타격 펀치로 넘긴다. */
+  applyWindupLift?(pitchRad: number, durationSec: number): void;
 }
 
 export interface ChiselAudioSink {
-  playChiselStrike(crackStage: 1 | 2): void;
+  /** 금속 해머가 현무암을 때리는 소리 (단계 1~3: 균열이 깊을수록 날카로운 크랙 층이 커진다). */
+  playChiselStrike(crackStage: 1 | 2 | 3): void;
   playNodeShatter(): void;
   /** Step 4: 티어 부족으로 튕겨 나갈 때의 금속성 '깡' 소리. */
   playBlockedClank?(): void;
@@ -92,9 +95,9 @@ export interface PneumaticChiselDeps {
 
 /**
  * 1단계 타격 도구 = 오른팔 일체형 유압 해머 (IHarvestTool). 클래스 이름은 Step 3 호환을 위해 그대로 둔다.
- * - 비대칭 4단계: A 장전(windup) → B 폭발 스매시 → [타격 판정] → C 히트스톱(균열 0.025s / 파괴 0.05s) → D 재장전.
- *   Lv.1(1.0회/s): 클릭 후 0.16s에 타격, 한 주기 정확히 1.0s. 업그레이드는 주로 D 재장전 구간을 줄인다.
- * - 입력 버퍼: D가 끝나기 0.20s 전부터의 클릭은 저장했다가 재장전이 끝나는 즉시 발사 (그보다 이른 클릭은 무시).
+ * - 비대칭 4단계: A 백스윙(windup) → B 대각선 내려찍기 → [타격 판정] → C 히트스톱(일반 0.025s / 파괴 0.05s) → D 반동·재장전.
+ *   Lv.1(주기 0.75s): 클릭 후 0.19s에 타격, 기본 지각은 4타에 파괴. 업그레이드는 주로 D 구간을 줄인다.
+ * - 입력 버퍼: D가 끝나기 0.18s 전부터의 클릭은 저장했다가 재장전이 끝나는 즉시 발사 (그보다 이른 클릭은 무시).
  * - 홀드: 주기마다 끊어진 개별 스트로크.
  * - 피해량·주기는 stage1.balance.json(upgrades.config.json 병합)의 ChiselPower·ChiselAttackSpeed 수식.
  * - Tier 1 오른팔 단독 / Tier 2 양팔 교대 / Tier 3 해머 면 열선 코일 + 반경 내 인접 타일·노드 열기 전이.
@@ -117,6 +120,8 @@ export class PneumaticChiselTool implements IHarvestTool {
   private speedLevel = 1;
   private damage = 0;
   private hitsPerSec = 1;
+  /** Lv.1 초당 타격 (백스윙 길이 비례 기준). */
+  private baseHitsPerSec = 1;
   private held = false;
   private buffered = false;
   private nextArm: ChiselArm = 'right';
@@ -178,7 +183,9 @@ export class PneumaticChiselTool implements IHarvestTool {
     this.powerLevel = powerLevel;
     this.speedLevel = speedLevel;
     this.damage = evaluateFormula(findUpgrade(this.d.balance, 'ChiselPower').effectFormula, powerLevel);
-    this.hitsPerSec = evaluateFormula(findUpgrade(this.d.balance, 'ChiselAttackSpeed').effectFormula, speedLevel);
+    const speedFormula = findUpgrade(this.d.balance, 'ChiselAttackSpeed').effectFormula;
+    this.hitsPerSec = evaluateFormula(speedFormula, speedLevel);
+    this.baseHitsPerSec = evaluateFormula(speedFormula, 1);
     const te = this.cfg.tierEvolution;
     const tier = evaluateChiselTier(powerLevel, te.tier2UnlockPowerLevel, te.tier3UnlockPowerLevel);
     if (tier !== this.tier || this.strikes === 0) {
@@ -254,7 +261,7 @@ export class PneumaticChiselTool implements IHarvestTool {
 
   /** 현재 레벨의 4단계 타임라인 (결과별 히트스톱 반영). */
   timeline(outcome: HammerOutcome = 'crack'): HammerTimeline {
-    return evaluateHammerTimeline(this.hitsPerSec, this.cfg.hammerTimeline, outcome);
+    return evaluateHammerTimeline(this.hitsPerSec, this.cfg.hammerTimeline, outcome, this.baseHitsPerSec);
   }
 
   /** 클릭 → 타격 판정까지 (windup + strike). */
@@ -321,6 +328,8 @@ export class PneumaticChiselTool implements IHarvestTool {
     this.phaseDuration = tl.impactDelaySec;
     this.d.arms?.beginHammerSwing?.(arm, tl.windupSec, tl.strikeSec);
     this.d.audio?.playHammerWindup?.();
+    // 백스윙 동안 카메라가 아주 조금 따라 올라가며 힘을 모은다
+    this.d.punch?.applyWindupLift?.(THREE.MathUtils.degToRad(this.cfg.impactJuice.windupCameraPitchDeg), tl.windupSec);
     this.onSwingStarted.emit({ arm, timestampSec: this.timeSec, timeline: tl });
     // 아주 높은 레벨에서 넘어온 시간이 판정 시점을 넘으면 바로 판정
     if (this.phaseTime >= this.phaseDuration - 1e-9) {
@@ -426,16 +435,42 @@ export class PneumaticChiselTool implements IHarvestTool {
     }
     this.d.arms?.triggerStrikeRecoil(arm, false);
     this.juice('crack');
-    const stage = Math.min(2, Math.max(1, result.crackStage)) as 1 | 2;
-    this.d.vfx?.strikeBurst(point, normal, feel.chipCountPerStrike, feel.sparkCountPerStrike, stage);
+    // 단계 1~3 (Lv.1 기본 지각: 1타 75% → 1, 2타 50% → 2, 3타 25% → 3)
+    const stage = Math.min(3, Math.max(1, result.crackStage)) as 1 | 2 | 3;
+    const chips = evaluateRandomCount(feel.chipCountMin, feel.chipCountMax, this.rng());
+    this.d.vfx?.strikeBurst(point, normal, chips, feel.sparkCountPerStrike, stage);
+    this.d.vfx?.shockwaveRing?.(point, j.shockwaveRingRadiusMeters, j.shockwaveRingDurationSec, stage);
     this.d.audio?.playChiselStrike(stage);
   }
 
   /** 파괴 처리: 파편 폭발(12~16) → 먼지·불씨(20+) → 팝콘 원석 → 신호. 히트스톱은 impact()가 건다. */
+  /**
+   * 수정사항 #2: 덮개 셀을 모두 걷어 드러난 매몰 파츠를 해머 없이 바로 회수한다 (파편·먼지 + 파츠 원석 튀어나옴).
+   * 이미 회수됐으면 false.
+   */
+  collectUncovered(node: HarvestTarget): boolean {
+    if (node.isShattered) return false;
+    const point = node.centroid(new THREE.Vector3());
+    const result = node.applyStrike({
+      damage: node.currentDurability,
+      toolTier: Number.MAX_SAFE_INTEGER,
+      hitPoint: point,
+      hitNormal: new THREE.Vector3(0, 1, 0),
+      direction: new THREE.Vector3(0, -1, 0),
+      spreadsCracks: false,
+      timestampSec: this.timeSec,
+    });
+    this.onNodeDamaged.emit(result);
+    if (!result.shattered) return false;
+    this.shatterNode(node, point);
+    return true;
+  }
+
   private shatterNode(node: HarvestTarget, point: THREE.Vector3): void {
     const j = this.cfg.impactJuice;
     this.d.shards.burst({ basePosition: node.basePosition, radius: node.type.radiusMeters, height: node.type.heightMeters, material: node.shardMaterial });
     this.d.vfx?.shatterBurst(node.basePosition, node.type.radiusMeters, node.type.heightMeters, j.shatterEmberCount, j.shatterDustCount);
+    this.d.vfx?.shockwaveRing?.(point, j.shatterDustRingRadiusMeters, j.shockwaveRingDurationSec * 1.6, 4);
     this.d.audio?.playNodeShatter();
 
     const requests: OreSpawnRequest[] = [];

@@ -18,7 +18,7 @@ export function evaluateStrikeIntervalSec(hitsPerSec: number): number {
 /**
  * 내구도 비율 r → 균열 단계.
  * r ≥ 1: 0(무손상) · r ≤ 0: crackStages(파열) · 그 사이: 1 ~ crackStages−1 (높을수록 깊은 균열).
- * crackStages = 3이면 0.5 < r < 1 → 1, 0 < r ≤ 0.5 → 2, r ≤ 0 → 3.
+ * crackStages = 4(수정사항 #2)면 r = 0.75 → 1, 0.5 → 2, 0.25 → 3, 0 → 4 (Lv.1 4타 파괴의 타격별 단계).
  */
 export function evaluateCrackStage(durabilityRatio: number, crackStages: number): number {
   if (!Number.isInteger(crackStages) || crackStages < 2) throw new RangeError(`crackStages는 2 이상의 정수여야 합니다: ${crackStages}`);
@@ -150,7 +150,7 @@ export interface HammerTimelineParams {
 export interface HammerTimeline {
   /** 한 주기 = 1 / HitsPerSec. */
   readonly cycleSec: number;
-  /** Phase A 장전: clamp(windupBase × (1 / HitsPerSec), min, max). */
+  /** Phase A 백스윙: clamp(windupBase × HitsPerSec(1) / HitsPerSec(lv), min, max). */
   readonly windupSec: number;
   /** Phase B 폭발 스매시 (고정). */
   readonly strikeSec: number;
@@ -168,14 +168,16 @@ export function evaluateHammerHitstop(outcome: 'whiff' | 'blocked' | 'crack' | '
 }
 
 /**
- * 비대칭 4단계 해머 타임라인.
- * HitsPerSec(lv) = baseValue × (1 + factorPerLevel × (lv − 1)), CycleDuration = 1 / HitsPerSec.
- * A windup = clamp(windupBase / HitsPerSec, min, max) · B strike 고정 · C hitstop(결과별) · D recovery = max(min, Cycle − A − B − C).
- * Lv.1(1.0회/s): 0.11 + 0.05 = 클릭 후 0.16s에 타격, 균열 시 0.025s 멈춤, 0.815s 재장전 → 한 주기 정확히 1.0s.
+ * 비대칭 4단계 해머 타임라인 (수정사항 #2).
+ * CycleDuration(lv) = baseCycleDurationSec / (1 + factor·(lv − 1)) = 1 / HitsPerSec(lv).
+ * A windup = clamp(windupBase × HitsPerSec(1) / HitsPerSec(lv), min, max) — 기본 주기에서 windupBase, 빨라질수록 비례해 짧아짐
+ * B strike 고정 · C hitstop(결과별) · D recovery = max(min, Cycle − A − B − C).
+ * Lv.1(0.75s): 0.13 + 0.06 = 클릭 후 0.19s에 타격, 파괴 시 0.05s 멈춤, 남은 0.51s 반동·재장전.
+ * baseHitsPerSec를 주지 않으면 hitsPerSec를 기준으로 본다 (windup = windupBase).
  */
-export function evaluateHammerTimeline(hitsPerSec: number, p: HammerTimelineParams, outcome: 'whiff' | 'blocked' | 'crack' | 'shatter' = 'crack'): HammerTimeline {
+export function evaluateHammerTimeline(hitsPerSec: number, p: HammerTimelineParams, outcome: 'whiff' | 'blocked' | 'crack' | 'shatter' = 'crack', baseHitsPerSec = hitsPerSec): HammerTimeline {
   const cycleSec = evaluateStrikeIntervalSec(hitsPerSec);
-  const windupSec = Math.min(p.windupMaxSec, Math.max(p.windupMinSec, p.windupBaseSec * cycleSec));
+  const windupSec = Math.min(p.windupMaxSec, Math.max(p.windupMinSec, (p.windupBaseSec * baseHitsPerSec) / hitsPerSec));
   const hitstopSec = evaluateHammerHitstop(outcome, p);
   const recoverySec = Math.max(p.recoveryMinSec, cycleSec - windupSec - p.strikeSec - hitstopSec);
   return { cycleSec, windupSec, strikeSec: p.strikeSec, impactDelaySec: windupSec + p.strikeSec, hitstopSec, recoverySec };

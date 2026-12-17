@@ -31,6 +31,24 @@ export function evaluateLinearMultiplier(baseValue: number, factorPerLevel: numb
   return baseValue * (1 + factorPerLevel * (level - 1));
 }
 
+/**
+ * 수정사항 #2: 주기 기반 속도 수식.
+ * CycleDuration(lv) = baseCycleDurationSec / (1 + factorPerLevel * (lv - 1)),
+ * Rate(lv) = 1 / CycleDuration(lv) = (1 / baseCycleDurationSec) * (1 + factorPerLevel * (lv - 1)).
+ */
+export function evaluateCycleDuration(baseCycleDurationSec: number, factorPerLevel: number, level: number): number {
+  assertFinite('baseCycleDurationSec', baseCycleDurationSec);
+  assertFinite('factorPerLevel', factorPerLevel);
+  assertLevel(level);
+  if (baseCycleDurationSec <= 0) throw new RangeError(`baseCycleDurationSec는 0보다 커야 합니다: ${baseCycleDurationSec}`);
+  return baseCycleDurationSec / (1 + factorPerLevel * (level - 1));
+}
+
+/** Rate(lv) = 1 / CycleDuration(lv) (초당 횟수). */
+export function evaluateCycleRate(baseCycleDurationSec: number, factorPerLevel: number, level: number): number {
+  return 1 / evaluateCycleDuration(baseCycleDurationSec, factorPerLevel, level);
+}
+
 /** Value(lv) = baseValue + stepPerLevel * (lv - 1) */
 export function evaluateAdditiveStep(baseValue: number, stepPerLevel: number, level: number): number {
   assertFinite('baseValue', baseValue);

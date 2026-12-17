@@ -1,26 +1,24 @@
 {
   "grid": {
-    "tileSizeMeters": 1.1,
-    "seamGapMeters": 0.045,
-    "thicknessMinMeters": 0.2,
-    "thicknessMaxMeters": 0.26,
-    "thicknessMeanMeters": 0.22,
-    "heightJitterMeters": 0.03,
-    "sinkMeters": 0.06,
-    "bevelMeters": 0.035,
-    "surfaceUndulationMeters": 0.016,
+    "tileSizeMeters": 0.55,
+    "patchSizeMeters": 3.2,
+    "seamGapMeters": 0.006,
+    "thicknessMinMeters": 0.07,
+    "thicknessMaxMeters": 0.095,
+    "thicknessMeanMeters": 0.0825,
+    "heightJitterMeters": 0.015,
+    "sinkMeters": 0.03,
+    "bevelThicknessMeters": 0.016,
+    "bevelSizeMeters": 0.014,
+    "tintMin": 0.93,
+    "tintMax": 1.06,
     "hatchPadClearRadiusMeters": 4.3,
-    "partClearRadiusMeters": 1.25,
+    "partClearRadiusMeters": 0.9,
     "propClearMarginMeters": 0.3,
     "lavaClearMarginMeters": 0.45,
     "pylonClearRadiusMeters": 3.2,
     "wallClearMarginMeters": 0.25,
-    "chunkSizeTiles": 16
-  },
-  "zoneSeamGlow": {
-    "ZONE_1A": 0.45,
-    "ZONE_1B": 0.85,
-    "ZONE_1C": 1.5
+    "chunkSizePatches": 6
   },
   "zoneVeinGlow": {
     "ZONE_1A": 1.6,
@@ -68,24 +66,24 @@
   "roadTileTypeId": "crust_tile_scrap",
   "zoneDistribution": {
     "ZONE_1A": {
-      "crust_tile_scrap": 0.015,
-      "crust_tile_obsidian_vein": 0.012,
+      "crust_tile_scrap": 0.0042,
+      "crust_tile_obsidian_vein": 0.0028,
       "crust_tile_magma_vein": 0.0,
       "crust_tile_sulfur_vent": 0.0
     },
     "ZONE_1B": {
-      "crust_tile_scrap": 0.06,
-      "crust_tile_obsidian_vein": 0.02,
-      "crust_tile_magma_vein": 0.006,
-      "crust_tile_sulfur_vent": 0.006
+      "crust_tile_scrap": 0.014,
+      "crust_tile_obsidian_vein": 0.0042,
+      "crust_tile_magma_vein": 0.0014,
+      "crust_tile_sulfur_vent": 0.0014
     },
     "ZONE_1C": {
-      "crust_tile_scrap": 0.015,
-      "crust_tile_obsidian_vein": 0.028,
-      "crust_tile_magma_vein": 0.016,
-      "crust_tile_sulfur_vent": 0.012
+      "crust_tile_scrap": 0.0042,
+      "crust_tile_obsidian_vein": 0.0063,
+      "crust_tile_magma_vein": 0.0035,
+      "crust_tile_sulfur_vent": 0.0028
     }
   },
-  "specialClusterChance": 0.45,
+  "specialClusterChance": 0.7,
   "seed": 7331
 }

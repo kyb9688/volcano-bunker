@@ -8,7 +8,7 @@ import type { ILogger } from '../Core/Contracts/CommonTypes.ts';
 import { EventBus } from '../Core/Events/EventBus.ts';
 import type { GameEventMap } from '../Core/Events/GameEvents.ts';
 import { evaluateFormula } from '../Core/Formulas/FormulaDefinition.ts';
-import { evaluateAdditiveStep, evaluateExponentialCost, evaluateLinearMultiplier } from '../Core/Formulas/FormulaEvaluator.ts';
+import { evaluateAdditiveStep, evaluateCycleRate, evaluateExponentialCost, evaluateLinearMultiplier } from '../Core/Formulas/FormulaEvaluator.ts';
 import { GameState } from '../Core/StateMachine/GameState.ts';
 import { GameStateManager } from '../Core/StateMachine/GameStateManager.ts';
 import { RigRegistry } from '../Core/StateMachine/RigRegistry.ts';
@@ -368,7 +368,9 @@ function testUpgradesFormula(): TestResult {
         const expectedVal =
           def.formulaType === 'LinearMultiplier'
             ? evaluateLinearMultiplier(def.baseValue, def.factorOrStep, lv)
-            : evaluateAdditiveStep(def.baseValue, def.factorOrStep, lv);
+            : def.formulaType === 'CycleRate'
+              ? evaluateCycleRate(def.baseCycleDurationSec!, def.factorOrStep, lv)
+              : evaluateAdditiveStep(def.baseValue, def.factorOrStep, lv);
         t.near(`${def.upgradeId} Lv.${lv} 효과 수식 일치`, um.evaluateEffectAt(def.upgradeId, lv), expectedVal, 1e-9);
         if (lv < def.maxLevel) {
           const costs = um.evaluateCostsAt(def.upgradeId, lv);
@@ -394,22 +396,22 @@ function testUpgradesFormula(): TestResult {
     sim.inventory.addCurrency(ProcessedCurrencyType.ThermalCell, 500);
     sim.inventory.addCurrency(ProcessedCurrencyType.CoolantCartridge, 200);
 
-    t.near('ChiselPower Lv.1 데미지 = 12.0', sim.kit.tool.stats.damage, 12.0, 1e-9);
+    t.near('ChiselPower Lv.1 데미지 = 10.0', sim.kit.tool.stats.damage, 10.0, 1e-9);
     t.equal('ChiselPower Lv.1 → Tier 1 / 뷰모델 Tier 1', `${sim.kit.tool.currentTier}/${sim.droneViewmodel.currentTier}`, '1/1');
     for (let i = 0; i < 3; i++) t.check(`ChiselPower Lv.${i + 1}→${i + 2} 구매`, um.tryPurchaseUpgrade('ChiselPower').ok);
     t.equal('ChiselPower Lv.4 도달', um.levelOf('ChiselPower'), 4);
-    t.near('ChiselPower Lv.4 데미지 = 12×(1+0.35×3) = 24.6', sim.kit.tool.stats.damage, 24.6, 1e-9);
+    t.near('ChiselPower Lv.4 데미지 = 10×(1+0.35×3) = 20.5', sim.kit.tool.stats.damage, 20.5, 1e-9);
     t.equal('ChiselPower Lv.4 → Tier 2 양팔 교대 & 뷰모델 Tier 2', `${sim.kit.tool.currentTier}/${sim.droneViewmodel.currentTier}`, '2/2');
 
     for (let i = 0; i < 3; i++) t.check(`ChiselPower Lv.${i + 4}→${i + 5} 구매`, um.tryPurchaseUpgrade('ChiselPower').ok);
     t.equal('ChiselPower Lv.7 도달', um.levelOf('ChiselPower'), 7);
-    t.near('ChiselPower Lv.7 데미지 = 12×(1+0.35×6) = 37.2', sim.kit.tool.stats.damage, 37.2, 1e-9);
+    t.near('ChiselPower Lv.7 데미지 = 10×(1+0.35×6) = 31.0', sim.kit.tool.stats.damage, 31.0, 1e-9);
     t.equal('ChiselPower Lv.7 → Tier 3 고열 치즐 & 뷰모델 Tier 3', `${sim.kit.tool.currentTier}/${sim.droneViewmodel.currentTier}`, '3/3');
     t.check('Tier 3 코일 즉시 표시', sim.droneViewmodel.getState().heatCoilVisible);
 
     // 4) 나머지 7종 실시간 연동 검증
     um.tryPurchaseUpgrade('ChiselAttackSpeed'); // Lv.2
-    t.near('ChiselAttackSpeed Lv.2 = 1.0*(1+0.12) (대규모 개편: 해머 기본 1.0회/s)', sim.kit.tool.stats.hitsPerSec, 1.0 * 1.12, 1e-9);
+    t.near('ChiselAttackSpeed Lv.2 = 1 / (0.75 / 1.12) (주기 0.75s 기준)', sim.kit.tool.stats.hitsPerSec, 1.12 / 0.75, 1e-9);
 
     um.tryPurchaseUpgrade('CargoCapacity'); // Lv.2: 12 + 4 = 16
     t.equal('CargoCapacity Lv.2 = 16', sim.cargo.maxCapacity, 16);
@@ -457,7 +459,7 @@ function testDiegeticTerminal(): TestResult {
     t.check('키 [1] 입력으로 ChiselPower 구매', term.handleKey('Digit1'));
     t.equal('ChiselPower Lv.2 상승', sim.upgradeManager.levelOf('ChiselPower'), 2);
     t.equal('합금 2 차감', alloyBefore - sim.inventory.currency(ProcessedCurrencyType.RebuildAlloy), 2);
-    t.check('스크린 요약 문자열 갱신', term.screenSummaryText.includes('ChiselPower:Lv2(16.2 DMG)'));
+    t.check('스크린 요약 문자열 갱신', term.screenSummaryText.includes('ChiselPower:Lv2(13.5 DMG)'));
 
     t.check('ESC 키 → 포커스 해제 시작', term.handleKey('Escape'));
     stepRun(sim, 0.45);

@@ -22,7 +22,8 @@ export const ALL_UPGRADE_IDS = Object.freeze([
 
 export type UpgradeId = (typeof ALL_UPGRADE_IDS)[number];
 
-export type UpgradeFormulaType = 'LinearMultiplier' | 'AdditiveStep';
+/** CycleRate(수정사항 #2): baseCycleDurationSec로 주기를 정하고, 값 = 초당 횟수 = 1 / (base / (1 + factor·(lv−1))). */
+export type UpgradeFormulaType = 'LinearMultiplier' | 'AdditiveStep' | 'CycleRate';
 
 export interface UpgradeCostDef {
   readonly currency: ProcessedCurrencyType;
@@ -40,7 +41,10 @@ export interface UpgradeDefinitionConfig {
   readonly displayName: string;
   readonly description: string;
   readonly formulaType: UpgradeFormulaType;
+  /** CycleRate면 1 / baseCycleDurationSec (런타임 계산). */
   readonly baseValue: number;
+  /** CycleRate 전용: Lv.1 한 주기(초). */
+  readonly baseCycleDurationSec?: number;
   readonly factorOrStep: number;
   readonly maxLevel: number;
   readonly costs: readonly UpgradeCostDef[];
@@ -51,12 +55,13 @@ export interface UpgradesConfig {
   readonly upgrades: readonly UpgradeDefinitionConfig[];
 }
 
-const FORMULA_TYPES: readonly UpgradeFormulaType[] = Object.freeze(['LinearMultiplier', 'AdditiveStep']);
+const FORMULA_TYPES: readonly UpgradeFormulaType[] = Object.freeze(['LinearMultiplier', 'AdditiveStep', 'CycleRate']);
 const FORBIDDEN_PRECOMPUTED_KEYS = ['costTable', 'costsByLevel', 'levelCosts', 'values', 'valueTable', 'statsByLevel', 'table'] as const;
 
 type Json = unknown;
 
 export function toEffectFormula(def: UpgradeDefinitionConfig): FormulaDefinition {
+  if (def.formulaType === 'CycleRate') return { kind: 'cycleRate', baseCycleDurationSec: def.baseCycleDurationSec!, factorPerLevel: def.factorOrStep };
   return def.formulaType === 'LinearMultiplier'
     ? { kind: 'linearMultiplier', baseValue: def.baseValue, factorPerLevel: def.factorOrStep }
     : { kind: 'additiveStep', baseValue: def.baseValue, stepPerLevel: def.factorOrStep };
@@ -126,7 +131,14 @@ export function parseUpgradesConfig(raw: Json): UpgradesConfig {
       displayName: v.string(o.displayName, `${path}.displayName`),
       description: v.string(o.description, `${path}.description`),
       formulaType: ft,
-      baseValue: v.number(o.baseValue, `${path}.baseValue`),
+      // CycleRate는 baseValue 대신 baseCycleDurationSec를 적고, 기본 초당 횟수는 그 역수로 런타임에 계산한다
+      ...(ft === 'CycleRate'
+        ? (() => {
+            if ('baseValue' in o) v.issues.push(`${path}.baseValue: CycleRate는 baseCycleDurationSec만 적습니다 (기본값은 역수로 계산)`);
+            const baseCycleDurationSec = v.positive(o.baseCycleDurationSec, `${path}.baseCycleDurationSec`);
+            return { baseCycleDurationSec, baseValue: 1 / baseCycleDurationSec };
+          })()
+        : { baseValue: v.number(o.baseValue, `${path}.baseValue`) }),
       factorOrStep: v.number(o.factorOrStep, `${path}.factorOrStep`, 0),
       maxLevel,
       costs,

@@ -1,6 +1,7 @@
 import { evaluateAdditiveStep, evaluateExponentialCost, evaluateLinearMultiplier } from '../../Core/Formulas/FormulaEvaluator.ts';
 import type { UpgradeDefinitionConfig, UpgradeId, UpgradesConfig } from '../Configs/UpgradesConfig.ts';
-import { findUpgradeDefinition } from '../Configs/UpgradesConfig.ts';
+import { findUpgradeDefinition, toEffectFormula } from '../Configs/UpgradesConfig.ts';
+import { evaluateFormula } from '../../Core/Formulas/FormulaDefinition.ts';
 import type { BunkerInventory, CurrencyCost } from './BunkerInventory.ts';
 import type { UpgradeLevels } from './UpgradeLevels.ts';
 
@@ -60,6 +61,7 @@ export class UpgradeManager {
 
   evaluateEffectAt(upgradeId: UpgradeId | string, level: number = this.levelOf(upgradeId)): number {
     const def = findUpgradeDefinition(this.config, upgradeId);
+    if (def.formulaType === 'CycleRate') return evaluateFormula(toEffectFormula(def), level);
     return def.formulaType === 'LinearMultiplier'
       ? evaluateLinearMultiplier(def.baseValue, def.factorOrStep, level)
       : evaluateAdditiveStep(def.baseValue, def.factorOrStep, level);

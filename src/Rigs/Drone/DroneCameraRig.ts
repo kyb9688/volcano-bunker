@@ -66,6 +66,11 @@ export class DroneCameraRig {
   private fovPunchDuration = 0;
   private fovPunchAge = Number.POSITIVE_INFINITY;
   private juiceCount = 0;
+  /** 수정사항 #2: 백스윙 카메라 들림 (힘 모으기). */
+  private liftPeak = 0;
+  private liftDuration = 0;
+  private liftAge = Number.POSITIVE_INFINITY;
+  private liftPitch = 0;
   /** Step 4: 귀환 시퀀스가 덧붙이는 눈높이 오프셋 (m, 음수 = 해치 속으로 하강). 시퀀스 컨트롤러만 쓴다. */
   sequenceOffsetY = 0;
   private telemetry: CameraTelemetry = { rawColliderBottomY: 0, targetEyeY: 0, smoothedEyeY: 0, hoverOffsetY: 0, cameraY: 0 };
@@ -210,6 +215,9 @@ export class DroneCameraRig {
    */
   applyHammerJuice(j: { pitchRad: number; rollRad: number; shakeSec: number; shakeAmpRad: number; shakeHz: number; fovPunchDeg: number; fovPunchSec: number }): void {
     this.juiceCount++;
+    // 백스윙 들림은 타격 펀치로 넘긴다 (들렸던 만큼 더 크게 꺾여 내려가는 느낌)
+    this.liftAge = Number.POSITIVE_INFINITY;
+    this.liftPitch = 0;
     this.punchPitch = Math.abs(j.pitchRad) > Math.abs(this.punchPitch) ? j.pitchRad : this.punchPitch;
     this.punchRoll = j.rollRad;
     this.punchBack = Math.max(this.punchBack, 0.01);
@@ -224,6 +232,20 @@ export class DroneCameraRig {
       this.fovPunchDuration = j.fovPunchSec;
       this.fovPunchAge = 0;
     }
+  }
+
+  /**
+   * 수정사항 #2: 백스윙 동안 카메라를 pitchRad만큼 easeOutCubic으로 따라 올린다 (+1.2°).
+   * 타격 주스(applyHammerJuice)가 들어오면 즉시 놓는다. 허공 스윙이면 끝난 뒤 부드럽게 내려온다.
+   */
+  applyWindupLift(pitchRad: number, durationSec: number): void {
+    this.liftPeak = pitchRad;
+    this.liftDuration = Math.max(1e-3, durationSec);
+    this.liftAge = 0;
+  }
+
+  get windupLiftRad(): number {
+    return this.liftPitch;
   }
 
   /** FOV 펀치 오프셋(도): 앞 30%에서 빠르게 벌어졌다가 나머지 동안 부드럽게 원래대로. */
@@ -241,6 +263,15 @@ export class DroneCameraRig {
 
   private updateHammerJuice(dt: number): void {
     if (this.fovPunchAge < this.fovPunchDuration) this.fovPunchAge += dt;
+    if (Number.isFinite(this.liftAge)) {
+      this.liftAge += dt;
+      const t = Math.min(1, this.liftAge / this.liftDuration);
+      this.liftPitch = this.liftPeak * (1 - Math.pow(1 - t, 3));
+      // 타격 주스가 안 들어오면(허공) 백스윙 시간의 두 배쯤 뒤 서서히 놓는다
+      if (this.liftAge > this.liftDuration * 2) this.liftAge = Number.POSITIVE_INFINITY;
+    } else {
+      this.liftPitch = dampScalar(this.liftPitch, 0, this.punchRecoveryLambda, dt);
+    }
     if (this.shakeRemaining > 0) {
       this.shakeRemaining = Math.max(0, this.shakeRemaining - dt);
       this.shakePhase += dt * this.shakeHz * Math.PI * 2;
@@ -255,7 +286,7 @@ export class DroneCameraRig {
   }
 
   private applyRotation(): void {
-    this.eyeNode.rotation.set(this.pitchRad + this.punchPitch + this.shakePitch, this.yawRad + this.shakeYaw, this.punchRoll, 'YXZ');
+    this.eyeNode.rotation.set(this.pitchRad + this.punchPitch + this.shakePitch + this.liftPitch, this.yawRad + this.shakeYaw, this.punchRoll, 'YXZ');
   }
 
   private clampPitch(pitch: number): number {

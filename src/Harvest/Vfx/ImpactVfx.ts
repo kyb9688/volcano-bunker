@@ -109,6 +109,7 @@ interface Chip {
   readonly vel: THREE.Vector3;
   readonly spin: THREE.Vector3;
   life: number;
+  floorY: number;
 }
 
 interface Ring {
@@ -120,6 +121,59 @@ interface Ring {
 }
 
 const RING_DURATION = 0.38;
+
+interface GroundRing {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.ShaderMaterial;
+  age: number;
+  duration: number;
+  active: boolean;
+}
+
+/**
+ * 지면 방사형 충격파 데칼: 밝은 충격 테두리가 바깥으로 퍼지고, 안쪽은 재 먼지 얼룩이 남았다가 사라진다.
+ * uHeat가 클수록(깊은 균열·파괴) 테두리 안쪽이 주황으로 달아오른다.
+ */
+function createGroundRingMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    uniforms: { uT: { value: 0 }, uHeat: { value: 0 }, uSeed: { value: 0 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uT;
+      uniform float uHeat;
+      uniform float uSeed;
+      varying vec2 vUv;
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + uSeed * 17.0) * 43758.5453); }
+      void main() {
+        float r = length(vUv);
+        float a = atan(vUv.y, vUv.x);
+        // 테두리를 각도마다 살짝 울퉁불퉁하게 (완벽한 원 금지)
+        float wobble = (hash(vec2(floor(a * 7.0), 1.0)) - 0.5) * 0.08;
+        float front = mix(0.18, 0.98, 1.0 - pow(1.0 - uT, 3.0)) + wobble;
+        float ring = smoothstep(0.11, 0.0, abs(r - front)) * (1.0 - uT);
+        float soot = smoothstep(front, front * 0.3, r) * (1.0 - smoothstep(0.55, 1.0, uT)) * 0.55;
+        float streak = smoothstep(0.6, 1.0, hash(vec2(floor(a * 23.0), 2.0))) * smoothstep(front, 0.0, r) * (1.0 - uT);
+        vec3 dust = vec3(0.70, 0.62, 0.52);
+        vec3 hot = vec3(1.0, 0.42, 0.12);
+        vec3 col = mix(dust, hot, uHeat * (1.0 - uT) * smoothstep(front, front * 0.4, r));
+        float alpha = clamp(ring * 0.85 + soot * 0.6 + streak * 0.35, 0.0, 1.0);
+        if (alpha < 0.01 || r > 1.0) discard;
+        // 그을음은 어둡게, 테두리는 밝게
+        vec3 outCol = mix(vec3(0.09, 0.07, 0.06), col, clamp(ring + streak, 0.0, 1.0));
+        gl_FragColor = vec4(outCol, alpha);
+      }`,
+  });
+}
 
 /**
  * 타격 피드백 VFX 묶음.
@@ -135,6 +189,8 @@ export class ImpactVfx {
   private readonly dust: ParticleBuffer;
   private readonly chips: Chip[] = [];
   private readonly rings: Ring[] = [];
+  private readonly groundRings: GroundRing[] = [];
+  private groundRingCount = 0;
   private chipCursor = 0;
   private readonly v = new THREE.Vector3();
   private readonly flash: THREE.PointLight;
@@ -154,13 +210,15 @@ export class ImpactVfx {
     this.flash.name = 'ImpactFlashLight';
     this.root.add(this.flash);
 
-    const chipGeometry = new THREE.TetrahedronGeometry(1, 0);
-    const chipMaterial = new THREE.MeshStandardMaterial({ color: '#8E887F', roughness: 0.95, flatShading: true });
+    // 부스러기: 각진 현무암 조각 (어두운 숯빛, 무광)
+    const chipGeometry = new THREE.DodecahedronGeometry(1, 0);
+    chipGeometry.scale(1, 0.62, 0.85);
+    const chipMaterial = new THREE.MeshStandardMaterial({ color: '#3A302B', roughness: 0.92, metalness: 0.04, flatShading: true });
     for (let i = 0; i < 48; i++) {
       const mesh = new THREE.Mesh(chipGeometry, chipMaterial);
       mesh.visible = false;
       this.root.add(mesh);
-      this.chips.push({ mesh, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0 });
+      this.chips.push({ mesh, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0, floorY: 0 });
     }
     const ringGeometry = new THREE.RingGeometry(0.86, 1, 48).rotateX(-Math.PI / 2);
     for (let i = 0; i < 6; i++) {
@@ -176,6 +234,16 @@ export class ImpactVfx {
       this.root.add(mesh);
       this.rings.push({ mesh, material, age: 0, radius: 1, active: false });
     }
+    const decalGeometry = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    for (let i = 0; i < 8; i++) {
+      const material = createGroundRingMaterial();
+      const mesh = new THREE.Mesh(decalGeometry, material);
+      mesh.name = 'ShockwaveDecal';
+      mesh.visible = false;
+      mesh.renderOrder = 2;
+      this.root.add(mesh);
+      this.groundRings.push({ mesh, material, age: 0, duration: 0.3, active: false });
+    }
   }
 
   /** 균열 타격: 부스러기 N개 + 열기 스파크. 법선 방향 반구로 튄다. */
@@ -188,7 +256,9 @@ export class ImpactVfx {
       chip.spin.set(this.rng() * 18 - 9, this.rng() * 18 - 9, this.rng() * 18 - 9);
       chip.life = 0.55 + this.rng() * 0.3;
       chip.mesh.position.set(point.x, point.y, point.z);
-      chip.mesh.scale.setScalar(0.012 + this.rng() * 0.014);
+      chip.floorY = point.y - 0.015;
+      // 깊은 균열일수록 굵은 조각 (2타: 셀 모서리가 깨져 떨어진다)
+      chip.mesh.scale.setScalar((0.012 + this.rng() * 0.016) * (stage >= 2 ? 1.5 : 1));
       if (chipColor) (chip.mesh.material as THREE.MeshStandardMaterial).color.copy(chipColor);
       chip.mesh.visible = true;
     }
@@ -245,6 +315,30 @@ export class ImpactVfx {
     return { active: this.flashRemaining > 0, intensity: this.flash.intensity, count: this.flashCount, color: `#${this.flash.color.getHexString().toUpperCase()}` };
   }
 
+  /**
+   * 수정사항 #2: 타격 지점 지면 방사형 충격파 링 데칼. stage 1~3 균열, 4 파괴(먼지 링).
+   * 바닥 면 위 아주 살짝 떠서(폴리곤 오프셋) 지형과 겹쳐 깜빡이지 않는다.
+   */
+  shockwaveRing(point: Vec3Like, radius: number, durationSec: number, stage: number): void {
+    const ring = this.groundRings.find((r) => !r.active) ?? this.groundRings.reduce((a, b) => (a.age / a.duration > b.age / b.duration ? a : b));
+    ring.active = true;
+    ring.age = 0;
+    ring.duration = durationSec;
+    ring.mesh.position.set(point.x, point.y + 0.006, point.z);
+    ring.mesh.scale.setScalar(radius);
+    ring.mesh.rotation.y = this.rng() * Math.PI * 2;
+    ring.material.uniforms.uHeat.value = stage >= 4 ? 0.85 : stage >= 2 ? 0.55 : 0.2;
+    ring.material.uniforms.uSeed.value = this.rng();
+    ring.material.uniforms.uT.value = 0;
+    ring.mesh.visible = true;
+    this.groundRingCount++;
+  }
+
+  /** 검증용: 지금까지 띄운 지면 충격파 링 수. */
+  get shockwaveCount(): number {
+    return this.groundRingCount;
+  }
+
   /** Tier 3 열기 충격파 링. */
   heatShockwave(center: Vec3Like, radius: number): void {
     const ring = this.rings.find((r) => !r.active) ?? this.rings.reduce((a, b) => (a.age > b.age ? a : b));
@@ -273,14 +367,25 @@ export class ImpactVfx {
       }
       chip.vel.y += GRAVITY * dt;
       chip.mesh.position.addScaledVector(chip.vel, dt);
-      if (chip.mesh.position.y < 0.01) {
-        chip.mesh.position.y = 0.01;
+      if (chip.mesh.position.y < chip.floorY) {
+        chip.mesh.position.y = chip.floorY;
         chip.vel.y = Math.abs(chip.vel.y) * 0.3;
         chip.vel.x *= 0.6;
         chip.vel.z *= 0.6;
       }
       chip.mesh.rotation.x += chip.spin.x * dt;
       chip.mesh.rotation.y += chip.spin.y * dt;
+    }
+    for (const ring of this.groundRings) {
+      if (!ring.active) continue;
+      ring.age += dt;
+      const t = ring.age / ring.duration;
+      if (t >= 1) {
+        ring.active = false;
+        ring.mesh.visible = false;
+        continue;
+      }
+      ring.material.uniforms.uT.value = t;
     }
     for (const ring of this.rings) {
       if (!ring.active) continue;

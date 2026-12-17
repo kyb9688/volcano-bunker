@@ -145,7 +145,7 @@ export class PartScannerSystem {
    * 스캔 발동. 쿨다운 중이면 false.
    * 반경 안 신호를 모두 찾아, 링이 닿는 시각에 핑이 켜지도록 예약한다.
    */
-  trigger(dronePosition: THREE.Vector3): boolean {
+  trigger(dronePosition: THREE.Vector3, yawRad = 0): boolean {
     if (this.now < this.cooldownUntil) return false;
     const cfg = this.o.config;
     const radius = this.o.radius();
@@ -169,8 +169,29 @@ export class PartScannerSystem {
       originZ: this.origin.z,
       radiusMeters: radius,
       signalCount: this.pings.length,
+      partHint: this.partHint(yawRad),
     });
     return true;
+  }
+
+  /**
+   * 수정사항 #2: 가장 가까운 파츠 신호의 방향(드론 시선 기준 전방·우측·좌측·후방)과 근접도만 문구로 (정확한 위치·기둥 없음).
+   */
+  partHint(yawRad: number): string | null {
+    const parts = this.pings.filter((p) => p.kind === 'part').sort((a, b) => a.distanceAtScan - b.distanceAtScan);
+    const nearest = parts[0];
+    if (!nearest) return null;
+    const node = this.o.nodes().find((n) => n.nodeId === nearest.nodeId);
+    if (!node) return null;
+    const dx = node.basePosition.x - this.origin.x;
+    const dz = node.basePosition.z - this.origin.z;
+    // 전방 = (−sin yaw, −cos yaw), 우측 = (cos yaw, −sin yaw)
+    const ahead = dx * -Math.sin(yawRad) + dz * -Math.cos(yawRad);
+    const right = dx * Math.cos(yawRad) + dz * -Math.sin(yawRad);
+    const dir = Math.abs(ahead) >= Math.abs(right) ? (ahead >= 0 ? '전방' : '후방') : right >= 0 ? '우측' : '좌측';
+    const d = nearest.distanceAtScan;
+    const near = d < 6 ? '매우 가까움' : d < 15 ? '가까움' : '멀리';
+    return `${dir} 지면 아래 금속 반응 감지 · ${near}`;
   }
 
   /** 매 프레임. dronePosition은 거리 글자 갱신용. */
@@ -196,20 +217,23 @@ export class PartScannerSystem {
     // 핑 시각물: 보이는 핑마다 풀에서 하나
     const visible = this.visiblePings();
     const byId = new Map(this.o.nodes().map((n) => [n.nodeId, n]));
-    visible.forEach((ping, i) => {
+    let used = 0;
+    visible.forEach((ping) => {
       const node = byId.get(ping.nodeId);
-      if (!node || node.isShattered) {
+      // 수정사항 #2: 매몰 파츠는 위치를 찍지 않는다 (방향 문구만)
+      if (!node || node.isShattered || ping.kind === 'part') {
         ping.label = '';
         return;
       }
-      const visual = this.pingPool[i] ?? this.createPingVisual();
+      const visual = this.pingPool[used] ?? this.createPingVisual();
+      used++;
       const d = Math.hypot(node.basePosition.x - dronePosition.x, node.basePosition.z - dronePosition.z);
-      ping.label = `${ping.kind === 'part' ? 'PART SIGNAL' : 'MAGMA CRYSTAL'} ${Math.round(d)}m`;
+      ping.label = `MAGMA CRYSTAL ${Math.round(d)}m`;
       const age = timeSec - ping.revealAtSec;
       const fade = Math.min(1, age / 0.15) * Math.min(1, (ping.expireAtSec - timeSec) / 0.5);
       visual.show(node.centroid(this.scratch), node.type.heightMeters, ping.kind, ping.label, fade, timeSec);
     });
-    for (let i = visible.length; i < this.pingPool.length; i++) this.pingPool[i].hide();
+    for (let i = used; i < this.pingPool.length; i++) this.pingPool[i].hide();
   }
 
   /** 대기 시간·핑을 모두 지운다 (귀환·새 출격). */

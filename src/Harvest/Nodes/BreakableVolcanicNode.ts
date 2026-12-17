@@ -38,6 +38,8 @@ export interface BreakableNodeOptions {
   readonly seed: number;
   /** Step 4: 형상을 노드 종류 이름 대신 직접 지정 (석화 파츠 껍질 등). */
   readonly shapeOverride?: NodeShapeKind;
+  /** 수정사항 #2: 형상 볼록 껍질 대신 납작한 원기둥 콜라이더 (매몰 파츠). centerY는 바닥(placement.y) 기준. */
+  readonly flatCollider?: { readonly radius: number; readonly halfHeight: number; readonly centerY: number };
 }
 
 /** 균열 단계별 셰이더 목표값: [퍼짐 반경 0~1, 열압 발광]. Stage 2 발광 = Stage 1의 2배. */
@@ -139,8 +141,9 @@ export class BreakableVolcanicNode implements IBreakableNode, HarvestTarget {
 
     // 물리: 형상 그대로의 볼록 껍질 (바닥 아래로 묻힌 부분은 지면 높이로 자름)
     const R = options.rapier;
-    const desc = (R.ColliderDesc.convexHull(hullPoints(geometry, 0)) ?? R.ColliderDesc.ball(type.radiusMeters))
-      .setTranslation(placement.x, baseY, placement.z)
+    const flat = options.flatCollider;
+    const desc = (flat ? R.ColliderDesc.cylinder(flat.halfHeight, flat.radius) : R.ColliderDesc.convexHull(hullPoints(geometry, 0)) ?? R.ColliderDesc.ball(type.radiusMeters))
+      .setTranslation(placement.x, baseY + (flat?.centerY ?? 0), placement.z)
       .setRotation(yawQuaternion(placement.yawRad ?? 0))
       .setCollisionGroups(GROUPS_BREAKABLE_NODE)
       .setSolverGroups(GROUPS_BREAKABLE_NODE);

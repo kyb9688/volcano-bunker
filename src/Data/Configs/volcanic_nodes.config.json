@@ -94,9 +94,9 @@
     {
       "nodeTypeId": "crust_tile_basic",
       "displayName": "화산 껍질 타일",
-      "heightMeters": 0.22,
-      "radiusMeters": 0.55,
-      "maxDurability": 22,
+      "heightMeters": 0.08,
+      "radiusMeters": 0.31,
+      "maxDurability": 40,
       "requiredToolTier": 1,
       "revealsCivilizationFloor": false,
       "drops": [
@@ -111,9 +111,9 @@
     {
       "nodeTypeId": "crust_tile_scrap",
       "displayName": "고철 매몰 껍질 타일",
-      "heightMeters": 0.22,
-      "radiusMeters": 0.55,
-      "maxDurability": 30,
+      "heightMeters": 0.08,
+      "radiusMeters": 0.31,
+      "maxDurability": 50,
       "requiredToolTier": 1,
       "revealsCivilizationFloor": true,
       "drops": [
@@ -134,9 +134,9 @@
     {
       "nodeTypeId": "crust_tile_obsidian_vein",
       "displayName": "흑요석 광맥 타일",
-      "heightMeters": 0.22,
-      "radiusMeters": 0.55,
-      "maxDurability": 46,
+      "heightMeters": 0.08,
+      "radiusMeters": 0.31,
+      "maxDurability": 60,
       "requiredToolTier": 1,
       "revealsCivilizationFloor": false,
       "drops": [
@@ -151,9 +151,9 @@
     {
       "nodeTypeId": "crust_tile_magma_vein",
       "displayName": "마그마 결정 타일",
-      "heightMeters": 0.22,
-      "radiusMeters": 0.55,
-      "maxDurability": 58,
+      "heightMeters": 0.08,
+      "radiusMeters": 0.31,
+      "maxDurability": 70,
       "requiredToolTier": 1,
       "revealsCivilizationFloor": false,
       "drops": [
@@ -168,9 +168,9 @@
     {
       "nodeTypeId": "crust_tile_sulfur_vent",
       "displayName": "유황 분기 타일",
-      "heightMeters": 0.22,
-      "radiusMeters": 0.55,
-      "maxDurability": 34,
+      "heightMeters": 0.08,
+      "radiusMeters": 0.31,
+      "maxDurability": 50,
       "requiredToolTier": 1,
       "revealsCivilizationFloor": false,
       "drops": [

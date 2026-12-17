@@ -239,9 +239,14 @@ export class ForwardProjectionTargeter {
     }
     if (!chosen) return null;
     // 타격점: 고른 칸 윗면 위, 시선 방향 수평선 위의 점 (칸 안쪽으로 조금 당겨 가장자리를 피한다)
-    const half = tiles.tileSize * 0.5 * 0.8;
-    const px = THREE.MathUtils.clamp(pose.origin.x + fx * chosenD, chosen.placement.x - half, chosen.placement.x + half);
-    const pz = THREE.MathUtils.clamp(pose.origin.z + fz * chosenD, chosen.placement.z - half, chosen.placement.z + half);
+    const maxR = chosen.placement.innerRadius * 0.8;
+    let px = pose.origin.x + fx * chosenD;
+    let pz = pose.origin.z + fz * chosenD;
+    const offR = Math.hypot(px - chosen.placement.x, pz - chosen.placement.z);
+    if (offR > maxR) {
+      px = chosen.placement.x + ((px - chosen.placement.x) * maxR) / offR;
+      pz = chosen.placement.z + ((pz - chosen.placement.z) * maxR) / offR;
+    }
     const point = new THREE.Vector3(px, chosen.topY, pz);
     const distance = point.distanceTo(pose.origin);
     return { node: chosen, point, normal: new THREE.Vector3(0, 1, 0), distance, mode: 'assist', score: 1 - (chosenD - cfg.tileReachMinMeters) / Math.max(1e-6, cfg.tileReachMaxMeters - cfg.tileReachMinMeters) };

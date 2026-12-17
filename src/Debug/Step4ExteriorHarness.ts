@@ -170,7 +170,27 @@ export class Step4ExteriorHarness {
       partState: (partId: ExosuitPartId) => d.parts.stateOf(partId),
       partNode: (partId: ExosuitPartId) => {
         const n = ex.partField.nodeFor(partId);
-        return { shattered: n.isShattered, x: n.basePosition.x, y: n.basePosition.y, z: n.basePosition.z, durability: n.currentDurability, requiredTier: n.requiredToolTier, clueVisible: n.clue.root.visible, clueHeight: n.clue.heightMeters, corePulse: n.corePulse };
+        return { shattered: n.isShattered, x: n.basePosition.x, y: n.basePosition.y, z: n.basePosition.z, durability: n.currentDurability, requiredTier: n.requiredToolTier, revealed: n.isRevealed, emergence: n.emergence, corePulse: n.corePulse };
+      },
+      /** 수정사항 #2: 매몰 파츠 덮개 셀 상태. */
+      cover: (partId: ExosuitPartId) => {
+        const n = ex.partField.nodeFor(partId);
+        return { cells: ex.discovery.coveringCellIds(n), ratio: ex.discovery.clearedRatio(n), revealed: n.isRevealed, shattered: n.isShattered };
+      },
+      /** 디버그: 덮개 셀을 비율만큼 걷는다 (가까운 순). */
+      clearCover: (partId: ExosuitPartId, ratio = 0.5) => {
+        const n = ex.partField.nodeFor(partId);
+        const ids = ex.discovery.coveringCellIds(n);
+        const want = Math.ceil(ids.length * ratio);
+        let done = ids.filter((id) => ex.tiles.get(id)?.isShattered).length;
+        for (const id of ids) {
+          if (done >= want) break;
+          const t = ex.tiles.get(id);
+          if (!t || t.isShattered) continue;
+          t.applyStrike({ damage: 1e6, toolTier: 99, hitPoint: t.centroid(), hitNormal: { x: 0, y: 1, z: 0 }, direction: { x: 0, y: -1, z: 0 }, spreadsCracks: false, timestampSec: 0 });
+          done++;
+        }
+        return done;
       },
       returnPhase: () => ex.returns.phase,
       armed: () => ex.returns.isArmed,

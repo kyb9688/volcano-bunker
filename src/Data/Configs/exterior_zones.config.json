@@ -1,10 +1,10 @@
 {
   "gaugeFormulaParams": {
     "baseMaxGauge": 100.0,
-    "baseDrainPerSec": 1.25,
-    "actionHeatCostPerStrike": 0.45,
+    "baseDrainPerSec": 2.35,
+    "actionHeatCostPerStrike": 1.15,
     "heatDecayPerSec": 1.8,
-    "heatToDrainMultiplier": 0.35,
+    "heatToDrainMultiplier": 0.55,
     "coolantRestoreRatio": 0.45,
     "coolantHeatClearRatio": 0.8,
     "warningThresholdRatio": 0.2,

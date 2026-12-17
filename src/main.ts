@@ -72,7 +72,7 @@ import { buildTestRangeVisuals } from './Debug/Step2TestRangeVisuals.ts';
 import { Stage1HarvestKit, readAimPose } from './Harvest/Stage1HarvestKit.ts';
 import { DroneRig } from './Rigs/Drone/DroneRig.ts';
 import { DroneViewmodel } from './Rigs/Drone/DroneViewmodel.ts';
-import { ExteriorHudLayer, PART_LABELS, requiredHammerLevel } from './Rigs/Drone/Fpv/ExteriorHudLayer.ts';
+import { ExteriorHudLayer } from './Rigs/Drone/Fpv/ExteriorHudLayer.ts';
 import { WorldSpaceLabelSystem } from './Rigs/Drone/Fpv/WorldSpaceLabelSystem.ts';
 import type { WorldLabelSpec } from './Rigs/Drone/Fpv/WorldSpaceLabelSystem.ts';
 import { FpvEffectState } from './Rigs/Drone/Fpv/FpvEffectState.ts';
@@ -136,8 +136,9 @@ async function boot(): Promise<void> {
   const pixelRatio = Math.min(window.devicePixelRatio, 2);
   renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  // ACES는 발광 주황을 노랗게 밀어 팔레트 규칙을 깨뜨리므로 색상 보존이 좋은 Neutral을 쓴다.
-  renderer.toneMapping = THREE.NeutralToneMapping;
+  // 수정사항 #2: 필름 같은 대비의 ACES Filmic + 노출 1.08 (발광 주황은 toneMapped=false 재질로 팔레트 값을 지킨다)
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
   const app = document.querySelector<HTMLDivElement>('#app')!;
   app.appendChild(renderer.domElement);
 
@@ -179,6 +180,11 @@ async function boot(): Promise<void> {
   const viewmodelSun = new THREE.DirectionalLight(atmosphere.sunColor, 2.4);
   viewmodelSun.position.copy(sun.position).normalize();
   viewmodelScene.add(viewmodelSun);
+  // 수정사항 #2: 화산 하늘 PMREM 환경맵 (금속 해머가 검은 덩어리로 죽지 않게 반사·간접광 근원)
+  const volcanicEnvironment = atmosphere.environment(renderer);
+  let roomEnvironment: THREE.Texture | null = null;
+  viewmodelScene.environment = volcanicEnvironment;
+  viewmodelScene.environmentIntensity = 0.9;
   const viewmodel = new DroneViewmodel(droneConfig);
   viewmodelCamera.add(viewmodel.root);
   const exosuitViewmodel = new ExosuitViewmodel();
@@ -291,7 +297,8 @@ async function boot(): Promise<void> {
     scene.add(hangar.root);
     // 금속 PBR이 검게 죽지 않도록 실내 환경맵 (세기는 벙커 안/밖 설정값으로 섞는다)
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    roomEnvironment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = roomEnvironment;
     pmrem.dispose();
     hangar.bindGlobalLights(hemi, sun, scene);
   }
@@ -362,38 +369,11 @@ async function boot(): Promise<void> {
     atmosphere.enableShadows(expedition.world.root);
   }
 
-  // ── 대규모 개편: 월드 라벨 (귀환 해치·매몰 파츠·특수 광맥만, 조준 또는 18m 안) ──
+  // ── 월드 라벨: 수정사항 #2부터 귀환 해치만 (매몰 파츠·광물은 글자 없이 3D 형태·반짝임·스캐너 방향으로만 찾는다) ──
   const worldLabels = new WorldSpaceLabelSystem(hud.root, { showWithinMeters: 18, aimRadiusPx: 70, maxLabels: 6, aimMaxMeters: 35 });
   if (expedition) {
     const hatchLabel: WorldLabelSpec[] = [{ id: 'HATCH', position: { x: EXTERIOR_HATCH_POSITION.x, y: 1.5, z: EXTERIOR_HATCH_POSITION.z }, text: '벙커 귀환 해치', tone: 'cyan' }];
     worldLabels.addProvider(() => hatchLabel);
-    worldLabels.addProvider(() => {
-      const aimedId = harvest.tool.currentTarget?.node.nodeId ?? null;
-      const out: WorldLabelSpec[] = [];
-      for (const node of harvest.field.all) {
-        if (!node.partId || node.isShattered) continue;
-        const short = node.requiredToolTier > harvest.tool.currentTier;
-        out.push({
-          id: node.nodeId,
-          position: { x: node.basePosition.x, y: node.basePosition.y + node.type.heightMeters + 0.9, z: node.basePosition.z },
-          text: `매몰 파츠 신호: ${PART_LABELS[node.partId] ?? node.partId}`,
-          tone: 'cyan',
-          warning: short ? `해머 출력 Lv.${requiredHammerLevel(node.requiredToolTier)} 필요` : null,
-          aimed: node.nodeId === aimedId,
-        });
-      }
-      const eye = drone.interpolatedPosition;
-      for (const tile of expedition.tiles.specialTilesNear(eye, 18, 4)) {
-        if (!tile.tileType.label) continue;
-        out.push({ id: tile.nodeId, position: { x: tile.placement.x, y: tile.topY + 0.45, z: tile.placement.z }, text: tile.tileType.label, tone: 'orange', aimed: tile.nodeId === aimedId });
-      }
-      const aimedTile = harvest.tool.currentTarget?.node;
-      if (aimedTile && aimedTile.targetKind === 'special' && !out.some((o) => o.id === aimedTile.nodeId)) {
-        const t = expedition.tiles.get(aimedTile.nodeId);
-        if (t?.tileType.label) out.push({ id: t.nodeId, position: { x: t.placement.x, y: t.topY + 0.45, z: t.placement.z }, text: t.tileType.label, tone: 'orange', aimed: true });
-      }
-      return out;
-    });
   }
 
   // ── Step 5 양손 운반 + 시선 상호작용 + 콘솔 링크 전환 + Step 8 피날레 ──
@@ -506,7 +486,7 @@ async function boot(): Promise<void> {
     onSecondary: () => {
       unlockAudio();
       if (!drone.isActive) return;
-      expedition?.director.scan(drone.interpolatedPosition);
+      expedition?.director.scan(drone.interpolatedPosition, drone.cameraRig.yaw);
     },
     onKey: (e) => {
       if (terminalView()) {
@@ -519,7 +499,7 @@ async function boot(): Promise<void> {
         return;
       }
       if (!expedition || !drone.isActive) return;
-      if (e.code === 'KeyQ') expedition.director.scan(drone.interpolatedPosition);
+      if (e.code === 'KeyQ') expedition.director.scan(drone.interpolatedPosition, drone.cameraRig.yaw);
       if (e.code === 'KeyC') expedition.director.useCoolant();
     },
     // 시작 안내(클릭해서 잠금)는 잠금이 필요한 상태에서만: 정밀 복원·단말기 포커스 시점은 자유 커서가 정상이다
@@ -736,6 +716,9 @@ async function boot(): Promise<void> {
     eye.updateWorldMatrix(true, false);
     eye.getWorldPosition(eyeWorld);
     atmosphere.update(camera.position, drone.isActive ? drone.interpolatedPosition : camera.position, drone.isActive);
+    // 출격 중에는 화산 하늘 환경맵, 벙커 안에서는 실내 환경맵 (같은 PMREM 규격이라 셰이더 재컴파일 없음)
+    const wantEnv = drone.isActive || !roomEnvironment ? volcanicEnvironment : roomEnvironment;
+    if (scene.environment !== wantEnv) scene.environment = wantEnv;
     drone.localHorizontalVelocity(localVelocity);
     viewmodel.update(simDt, {
       yawRate: drone.cameraRig.yawRate,

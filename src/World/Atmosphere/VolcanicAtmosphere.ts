@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
+import { createVolcanicEnvironmentMap } from '../../Render/Environment/VolcanicEnvironmentMap.ts';
 
 /**
- * 대규모 개편 3: 화산 대기 (하늘 돔 + 원거리 안개 + 기울어진 석양빛 주광 그림자).
- * - 하늘·원거리 안개: 호박색~적갈색 #3D241C ~ #6E3B26 (차가운 회색 안개 금지), 천정 쪽은 어두운 화산재 구름 그라데이션.
- * - 주 조명 #FF9B54: 낮은 각도로 기울여 타일 단차·베벨에 긴 그림자를 만든다. 그림자 카메라는 관찰 지점을 따라간다.
- * - 앰비언트(반구광) #4A2C24 바닥색 + 대기색 하늘.
- * 색은 모두 VolcanicPaletteTokens에서 읽는다.
+ * 수정사항 #2: 화산 대기 (하늘 돔 + 지수 안개 FogExp2 + 분화구 쪽에서 낮게 비치는 석양빛 주광 그림자 + PMREM 환경맵).
+ * - 하늘·원거리 안개: 호박색~적갈색 (차가운 회색 안개 금지), 천정 쪽은 어두운 화산재 구름 그라데이션.
+ * - 주 조명 #FFA85C: 분화구 방향에서 낮은 고도로 비쳐 지각 셀 단차에 긴 그림자를 만든다. 그림자 카메라는 관찰 지점을 따라간다.
+ * - 반구광: 하늘 #6E7D91(연기 낀 차가운 천공광) / 바닥 #3B2117(달궈진 흙 반사).
+ * - 환경맵: 같은 하늘 색으로 만든 사용자 정의 스카이돔을 PMREM으로 구워 금속·흑요석 반사에 쓴다.
  */
 export interface VolcanicAtmosphereOptions {
-  readonly fogNearMeters: number;
-  readonly fogFarMeters: number;
+  /** FogExp2 밀도 (원거리 160m 끝에서 약 85% 안개). */
+  readonly fogDensity: number;
+  readonly sunColorHex: string;
+  readonly hemisphereSkyHex: string;
+  readonly hemisphereGroundHex: string;
   /** 태양 방향 (지표→태양, 정규화 전). */
   readonly sunDirection: readonly [number, number, number];
   readonly shadowExtentMeters: number;
@@ -19,10 +23,12 @@ export interface VolcanicAtmosphereOptions {
 }
 
 export const DEFAULT_ATMOSPHERE: VolcanicAtmosphereOptions = {
-  fogNearMeters: 40,
-  fogFarMeters: 320,
-  // 남서쪽 낮은 고도(약 28°)에서 비스듬히: 해치(+Z)에서 −Z로 나아갈 때 그림자가 화면 오른쪽 앞으로 길게 눕는다
-  sunDirection: [-0.62, 0.52, 0.58],
+  fogDensity: 0.0085,
+  sunColorHex: '#FFA85C',
+  hemisphereSkyHex: '#6E7D91',
+  hemisphereGroundHex: '#3B2117',
+  // 분화구(−Z 원경) 쪽 낮은 고도(약 19°)에서 살짝 동쪽으로 비껴: −Z로 나아가면 역광 림라이트, 셀 그림자가 화면 쪽으로 길게 눕는다
+  sunDirection: [0.3, 0.33, -0.9],
   shadowExtentMeters: 26,
   shadowMapSize: 2048,
   skyRadiusMeters: 820,
@@ -30,7 +36,7 @@ export const DEFAULT_ATMOSPHERE: VolcanicAtmosphereOptions = {
 
 export class VolcanicAtmosphere {
   readonly sky: THREE.Mesh;
-  readonly fog: THREE.Fog;
+  readonly fog: THREE.FogExp2;
   readonly sunColor: THREE.Color;
   readonly hemisphereSky: THREE.Color;
   readonly hemisphereGround: THREE.Color;
@@ -41,15 +47,16 @@ export class VolcanicAtmosphere {
   private readonly snap = new THREE.Vector3();
   private sun: THREE.DirectionalLight | null = null;
   private renderer: THREE.WebGLRenderer | null = null;
+  private envMap: THREE.Texture | null = null;
 
   constructor(opts: VolcanicAtmosphereOptions = DEFAULT_ATMOSPHERE) {
     this.opts = opts;
     const amber = VolcanicPaletteTokens.AtmosphereAmber.hex;
     this.horizonColor = new THREE.Color(amber.max).lerp(new THREE.Color(amber.min), 0.35);
-    this.fog = new THREE.Fog(this.horizonColor.clone(), opts.fogNearMeters, opts.fogFarMeters);
-    this.sunColor = new THREE.Color(VolcanicPaletteTokens.LavaRimLight.hex.min);
-    this.hemisphereSky = new THREE.Color(amber.max);
-    this.hemisphereGround = new THREE.Color(VolcanicPaletteTokens.EmberAmbient.hex.min);
+    this.fog = new THREE.FogExp2(this.horizonColor.clone(), opts.fogDensity);
+    this.sunColor = new THREE.Color(opts.sunColorHex);
+    this.hemisphereSky = new THREE.Color(opts.hemisphereSkyHex);
+    this.hemisphereGround = new THREE.Color(opts.hemisphereGroundHex);
     this.sunDir.set(...opts.sunDirection).normalize();
 
     const geometry = new THREE.SphereGeometry(opts.skyRadiusMeters, 48, 24);
@@ -135,6 +142,26 @@ export class VolcanicAtmosphere {
     if (!sun.target.parent) scene.add(sun.target);
     this.sun = sun;
     this.renderer = renderer;
+  }
+
+  /**
+   * 외부용 PMREM 환경맵 (초기화 때 한 번 굽는다). 벙커 실내는 RoomEnvironment를 쓰고, 출격 중에만 이것으로 바꾼다.
+   * 둘 다 같은 크기의 PMREM이라 바꿔 끼워도 셰이더가 다시 컴파일되지 않는다.
+   */
+  environment(renderer: THREE.WebGLRenderer): THREE.Texture {
+    if (!this.envMap) {
+      const amber = VolcanicPaletteTokens.AtmosphereAmber.hex;
+      this.envMap = createVolcanicEnvironmentMap(renderer, {
+        zenith: new THREE.Color(amber.min).multiplyScalar(0.6).lerp(this.hemisphereSky, 0.35),
+        horizon: this.horizonColor,
+        ground: this.hemisphereGround,
+        sunDirection: this.sunDir,
+        sunColor: this.sunColor,
+        craterDirection: new THREE.Vector3(0, 0, -1),
+        craterColor: VolcanicPaletteTokens.HeatDangerOrange.hex.min,
+      });
+    }
+    return this.envMap;
   }
 
   /** 외부 메시 전체에 그림자 주고받기 켜기 (불투명 표준 재질만). */

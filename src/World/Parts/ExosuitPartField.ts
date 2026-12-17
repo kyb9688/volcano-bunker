@@ -36,7 +36,7 @@ export class ExosuitPartField {
         placement,
         shell: options.config.shell,
         crackStages: options.crackStages,
-        groundY: y + options.groundHeightAt(x, z) - 0.04,
+        groundY: y + options.groundHeightAt(x, z),
         seed: 31337 + i * 977,
       });
       options.field.adopt(node);

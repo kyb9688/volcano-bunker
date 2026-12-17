@@ -19,30 +19,40 @@ export interface CrustTileTypeConfig {
 }
 
 /**
- * 대규모 개편: 1단계 바닥 전면을 덮는 1.1 × 1.1m 화산 껍질 타일 그리드 (volcanic_crust_tiles.config.json).
+ * 수정사항 #2: 1단계 바닥 전면을 덮는 불규칙 보로노이 화산 지각 셀 (volcanic_crust_tiles.config.json).
+ * 흔들린 육각 격자점 → 보로노이 5~7각형, 평균 지름 0.55~0.72m, 두께 0.06~0.10m.
  * 명세 외 추가 키: 이음새 틈 폭·바닥 매립 깊이·베벨·표면 굴곡, 각종 비움 반경, 청크 크기, 구역별 이음새·광맥 발광 세기,
  * 특수 타일 군집 확률, 배치 시드.
  */
 export interface CrustTileConfig {
   readonly grid: {
+    /** 돌 평균 지름 기준 (조준 거리 보정·검증용). */
     readonly tileSizeMeters: number;
+    /** 텍스처 패치 1장(UV 0~1)의 월드 크기. 돌 템플릿(lava_crust_cells.json)이 이 크기로 펼쳐진다. */
+    readonly patchSizeMeters: number;
+    /** 이웃 돌과의 틈 (윗면이 겹치지 않게 다각형을 이만큼 안으로 줄인다). */
     readonly seamGapMeters: number;
     readonly thicknessMinMeters: number;
     readonly thicknessMaxMeters: number;
     readonly thicknessMeanMeters: number;
     readonly heightJitterMeters: number;
     readonly sinkMeters: number;
-    readonly bevelMeters: number;
-    readonly surfaceUndulationMeters: number;
+    /** 윗면 가장자리 1단 베벨. */
+    readonly bevelThicknessMeters: number;
+    readonly bevelSizeMeters: number;
+    /** 돌마다 명도 변조 범위. */
+    readonly tintMin: number;
+    readonly tintMax: number;
     readonly hatchPadClearRadiusMeters: number;
+    /** 매몰 파츠 덮개 돌 반경 (SubsurfacePartDiscovery). */
     readonly partClearRadiusMeters: number;
     readonly propClearMarginMeters: number;
     readonly lavaClearMarginMeters: number;
     readonly pylonClearRadiusMeters: number;
     readonly wallClearMarginMeters: number;
-    readonly chunkSizeTiles: number;
+    /** 화면 청크 한 변의 패치 수. */
+    readonly chunkSizePatches: number;
   };
-  readonly zoneSeamGlow: Readonly<Record<string, number>>;
   readonly zoneVeinGlow: Readonly<Record<string, number>>;
   readonly tileTypes: readonly CrustTileTypeConfig[];
   readonly basicTileTypeId: string;
@@ -57,7 +67,7 @@ const SURFACES = ['CLEARED_SOIL', 'EXPOSED_RUIN_FLOOR'] as const;
 const CUES: readonly CrustTileCue[] = ['none', 'scrap', 'obsidianVein', 'magmaVein', 'sulfurSteam'];
 
 /** 드론 KCC 오토스텝 높이와 맞물리는 상한: 타일 최대 높이(두께 + 지터)는 이 값 이하여야 한다. */
-export const MAX_TILE_TOP_METERS = 0.26;
+export const MAX_TILE_TOP_METERS = 0.12;
 
 export function parseCrustTileConfig(raw: unknown): CrustTileConfig {
   const v = new ConfigValidator();
@@ -98,23 +108,25 @@ export function parseCrustTileConfig(raw: unknown): CrustTileConfig {
   const config: CrustTileConfig = {
     grid: {
       tileSizeMeters: pos('tileSizeMeters'),
-      seamGapMeters: v.number(g.seamGapMeters, 'grid.seamGapMeters', 0, 0.2),
+      patchSizeMeters: v.number(g.patchSizeMeters, 'grid.patchSizeMeters', 0.5, 20),
+      seamGapMeters: v.number(g.seamGapMeters, 'grid.seamGapMeters', 0, 0.05),
       thicknessMinMeters: pos('thicknessMinMeters'),
       thicknessMaxMeters: pos('thicknessMaxMeters'),
       thicknessMeanMeters: pos('thicknessMeanMeters'),
       heightJitterMeters: v.number(g.heightJitterMeters, 'grid.heightJitterMeters', 0, 0.1),
       sinkMeters: v.number(g.sinkMeters, 'grid.sinkMeters', 0, 0.3),
-      bevelMeters: v.number(g.bevelMeters, 'grid.bevelMeters', 0, 0.2),
-      surfaceUndulationMeters: v.number(g.surfaceUndulationMeters, 'grid.surfaceUndulationMeters', 0, 0.05),
+      bevelThicknessMeters: v.number(g.bevelThicknessMeters, 'grid.bevelThicknessMeters', 0, 0.05),
+      bevelSizeMeters: v.number(g.bevelSizeMeters, 'grid.bevelSizeMeters', 0, 0.05),
+      tintMin: v.number(g.tintMin, 'grid.tintMin', 0.5, 1.5),
+      tintMax: v.number(g.tintMax, 'grid.tintMax', 0.5, 1.5),
       hatchPadClearRadiusMeters: pos('hatchPadClearRadiusMeters'),
       partClearRadiusMeters: pos('partClearRadiusMeters'),
       propClearMarginMeters: v.number(g.propClearMarginMeters, 'grid.propClearMarginMeters', 0, 3),
       lavaClearMarginMeters: v.number(g.lavaClearMarginMeters, 'grid.lavaClearMarginMeters', 0, 3),
       pylonClearRadiusMeters: pos('pylonClearRadiusMeters'),
       wallClearMarginMeters: v.number(g.wallClearMarginMeters, 'grid.wallClearMarginMeters', 0, 3),
-      chunkSizeTiles: v.number(g.chunkSizeTiles, 'grid.chunkSizeTiles', 4, 64),
+      chunkSizePatches: v.number(g.chunkSizePatches, 'grid.chunkSizePatches', 1, 32),
     },
-    zoneSeamGlow: numberMap(r.zoneSeamGlow, 'zoneSeamGlow', 10),
     zoneVeinGlow: numberMap(r.zoneVeinGlow, 'zoneVeinGlow', 20),
     tileTypes,
     basicTileTypeId: v.string(r.basicTileTypeId, 'basicTileTypeId'),
@@ -127,10 +139,11 @@ export function parseCrustTileConfig(raw: unknown): CrustTileConfig {
   const gr = config.grid;
   if (gr.thicknessMinMeters > gr.thicknessMeanMeters || gr.thicknessMeanMeters > gr.thicknessMaxMeters) v.issues.push('grid: 두께 최소 ≤ 평균 ≤ 최대여야 합니다');
   if (gr.thicknessMaxMeters > MAX_TILE_TOP_METERS) v.issues.push(`grid.thicknessMaxMeters: 드론 오토스텝 상한 ${MAX_TILE_TOP_METERS}m를 넘습니다`);
-  if (gr.seamGapMeters >= gr.tileSizeMeters * 0.2) v.issues.push('grid.seamGapMeters: 타일 크기의 20%보다 작아야 합니다');
+  if (gr.tintMin > gr.tintMax) v.issues.push('grid: tintMin ≤ tintMax여야 합니다');
+  if (gr.thicknessMaxMeters + gr.heightJitterMeters > MAX_TILE_TOP_METERS) v.issues.push(`grid: 최대 두께 + 지터가 드론 오토스텝 상한 ${MAX_TILE_TOP_METERS}m를 넘습니다`);
   if (!typeIds.has(config.basicTileTypeId)) v.issues.push(`basicTileTypeId: tileTypes에 없는 종류 ${config.basicTileTypeId}`);
   if (!typeIds.has(config.roadTileTypeId)) v.issues.push(`roadTileTypeId: tileTypes에 없는 종류 ${config.roadTileTypeId}`);
-  if (!Number.isInteger(gr.chunkSizeTiles)) v.issues.push('grid.chunkSizeTiles: 정수여야 합니다');
+  if (!Number.isInteger(gr.chunkSizePatches)) v.issues.push('grid.chunkSizePatches: 정수여야 합니다');
 
   v.finish('volcanic_crust_tiles.config.json');
   return deepFreeze(config);

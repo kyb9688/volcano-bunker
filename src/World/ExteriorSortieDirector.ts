@@ -104,9 +104,9 @@ export class ExteriorSortieDirector {
   }
 
   /** Q / 우클릭: 스캔 파동. */
-  scan(dronePosition: THREE.Vector3): boolean {
+  scan(dronePosition: THREE.Vector3, yawRad = 0): boolean {
     if (this.o.gsm.current !== GameState.DRONE_SORTIE_FPV) return false;
-    return this.o.scanner.trigger(dronePosition);
+    return this.o.scanner.trigger(dronePosition, yawRad);
   }
 
   /**

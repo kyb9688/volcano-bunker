@@ -1,3 +1,4 @@
+import { loadLavaCrustCellsConfig } from '../Data/Configs/LavaCrustCellsConfig.ts';
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Vec3Like } from '../Core/Contracts/CommonTypes.ts';
@@ -15,10 +16,11 @@ import { loadChiselHarvestConfig } from '../Data/Configs/ChiselHarvestConfig.ts'
 import { loadCrustTileConfig } from '../Data/Configs/CrustTileConfig.ts';
 import { loadVolcanicNodesConfig } from '../Data/Configs/VolcanicNodeConfig.ts';
 import { VolcanicTileGridRegistry } from '../Data/Models/VolcanicTileGridRegistry.ts';
-import { buildCrustTilePlacements } from './Terrain/CrustTileLayout.ts';
+import { buildCrustTilePlacements, createCrustStoneLayout } from './Terrain/CrustTileLayout.ts';
 import { ExteriorSortieDirector } from './ExteriorSortieDirector.ts';
 import type { DirectorAudioSink } from './ExteriorSortieDirector.ts';
 import { DroneGaugeSystem } from './Gauge/DroneGaugeSystem.ts';
+import { SubsurfacePartDiscovery } from './Parts/SubsurfacePartDiscovery.ts';
 import { ExosuitPartField } from './Parts/ExosuitPartField.ts';
 import { SortieReturnController } from './Return/SortieReturnController.ts';
 import type { ReturnAudioSink, ReturnDroneHandle, ReturnFeedOverrides } from './Return/SortieReturnController.ts';
@@ -31,7 +33,7 @@ import { ExteriorZoneTracker } from './Terrain/ExteriorZoneTracker.ts';
 type RapierModule = typeof RAPIER;
 
 /** 외부 탐사 효과음 (Stage1ChiselAudio가 모두 구현한다: 같은 140Hz 하이패스 통로). */
-export type ExpeditionAudioSink = DirectorAudioSink & ReturnAudioSink & { playScannerPulse(): void };
+export type ExpeditionAudioSink = DirectorAudioSink & ReturnAudioSink & { playScannerPulse(): void; playPartDiscovered(): void };
 
 /** 해치 착륙 패드 위 출격 위치 (센서 안이지만 한 번 멀어지기 전에는 귀환이 잠겨 있다). */
 export const EXTERIOR_DRONE_SPAWN = Object.freeze({ position: { x: 0, y: 0, z: -0.6 }, yawRad: 0, pitchRad: -0.08 });
@@ -75,6 +77,7 @@ export interface ExteriorExpedition {
   /** 대규모 개편: 바닥 전면 화산 껍질 타일 + 칸별 상태 레지스트리. */
   readonly tiles: VolcanicCrustTileField;
   readonly tileRegistry: VolcanicTileGridRegistry;
+  readonly discovery: SubsurfacePartDiscovery;
   update(simDt: number, realDt: number, timeSec: number, dronePosition: THREE.Vector3): void;
 }
 
@@ -90,9 +93,10 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
   const world = buildExteriorVolcanicWorld({ rapier: o.rapier, world: o.world, config: o.zonesConfig, layout: o.layout, visuals: o.visuals });
   root.add(world.root);
 
-  // 해치 안전 패드 바로 뒤부터 Zone 1-A/B/C 바닥 전면을 1.1m 껍질 타일로 덮는다
+  // 해치 안전 패드 바로 뒤부터 Zone 1-A/B/C 바닥 전면을 텍스처 이미지 속 돌(3.2m 패치 반복)로 덮는다
   const tileConfig = loadCrustTileConfig();
-  const tilePlacements = buildCrustTilePlacements(o.zonesConfig, o.partsConfig, tileConfig, o.layout);
+  const crustCells = loadLavaCrustCellsConfig();
+  const tilePlacements = buildCrustTilePlacements(o.zonesConfig, o.partsConfig, tileConfig, o.layout, crustCells);
   const tileRegistry = new VolcanicTileGridRegistry(o.bus, tilePlacements.map((p) => ({
     tileId: p.tileId,
     gridX: p.gridX,
@@ -108,6 +112,7 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     config: tileConfig,
     nodes: loadVolcanicNodesConfig(),
     placements: tilePlacements,
+    stones: createCrustStoneLayout(o.zonesConfig, tileConfig, crustCells),
     registry: tileRegistry,
     crackStages: o.crackStages,
     squash: { scaleY: juice.tileSquashScaleY, springHz: juice.tileSquashSpringHz, dampingRatio: juice.tileSquashDampingRatio },
@@ -126,6 +131,16 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     groundHeightAt: world.groundHeightAt,
   });
   partField.syncWithProgress(o.parts);
+  // 수정사항 #2: 셀 아래 매몰 파츠 발굴 (덮개 셀 50% → 드러남, 100% → 자동 회수)
+  const discovery = new SubsurfacePartDiscovery({
+    bus: o.bus,
+    parts: partField.all,
+    tiles,
+    coverRadiusMeters: tileConfig.grid.partClearRadiusMeters,
+    revealClearedRatio: o.partsConfig.shell.revealClearedRatio,
+    onDiscoveredSound: () => o.audio?.()?.playPartDiscovered(),
+    onFullyUncovered: (node) => o.kit.tool.collectUncovered(node),
+  });
 
   const scanner = new PartScannerSystem({
     bus: o.bus,
@@ -192,8 +207,10 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     director,
     tiles,
     tileRegistry,
+    discovery,
     update(simDt, realDt, timeSec, dronePosition) {
       world.update(timeSec);
+      discovery.update(timeSec);
       director.update(simDt, realDt, timeSec, dronePosition);
       returns.update(realDt, timeSec);
     },

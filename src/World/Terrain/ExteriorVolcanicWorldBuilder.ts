@@ -5,6 +5,7 @@ import type { RandomSource } from '../../Core/Formulas/SeededRandom.ts';
 import { GROUPS_WORLD } from '../../Core/Physics/CollisionGroups.ts';
 import type { ExteriorZonesConfig } from '../../Data/Configs/ExteriorZonesConfig.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
+import { ProceduralPbrTextureFactory } from '../../Render/Textures/ProceduralPbrTextureFactory.ts';
 import { buildHeightSamples, evaluateGroundHeight, PYLON_OFFSET_X, TERRAIN_CELL_METERS } from './ExteriorLayout.ts';
 import type { ExteriorLayout, PropBox, WallSegment } from './ExteriorLayout.ts';
 
@@ -35,7 +36,6 @@ export interface ExteriorWorldOptions {
 
 /** 대규모 개편 3: 지면 = 타일을 걷어낸 뒤 드러나는 갈색 흙 #6E4E37 ~ #7D5A40 (팔레트 토큰). */
 const ASH_DARK = new THREE.Color(VolcanicPaletteTokens.ExposedSoil.hex.min);
-const ASH_LIGHT = new THREE.Color(VolcanicPaletteTokens.ExposedSoil.hex.max);
 /** 경계 능선·원경 바위: 현무암 지각 토큰과 같은 어두운 적갈색 계열. */
 const RIDGE_HEX = VolcanicPaletteTokens.VolcanicCrustBasalt.hex.max;
 const DRIFT_HEX = VolcanicPaletteTokens.VolcanicCrustBasalt.hex.min;
@@ -184,16 +184,20 @@ function buildGroundMesh(config: ExteriorZonesConfig, layout: ExteriorLayout, he
     const col = Math.round((x - g.minX) / TERRAIN_CELL_METERS);
     const row = Math.round((z - g.minZ) / TERRAIN_CELL_METERS);
     pos.setY(i, heights[row + col * g.rows]);
+    // 수정사항 #2: 흙 PBR 텍스처(#3B2B22~#523B2D)에 곱할 큰 얼룩 밝기만 꼭짓점 색으로 준다
     const n = 0.5 + 0.5 * Math.sin(x * 0.53 + Math.cos(z * 0.31) * 2.1) * Math.cos(z * 0.47 - x * 0.12);
-    c.copy(ASH_DARK).lerp(ASH_LIGHT, n);
-    // 깊은 열기 구역일수록 재가 그을린다 (명세 색 범위 안: 어두운 끝으로 치우침)
     const depth = Math.max(0, -z - config.zones[config.zones.length - 1].zRangeMeters[0]) / 60;
-    c.lerp(ASH_DARK, Math.min(1, depth) * 0.8);
+    const v = (0.86 + 0.24 * n) * (1 - Math.min(1, depth) * 0.18);
+    c.setRGB(v, v * 0.98, v * 0.95);
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // 월드 좌표 UV (1.8m 반복) → 화산토 질감이 셀 크기와 어울리게
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 1.8, pos.getZ(i) / 1.8);
   geo.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, name: 'VolcanicSoil' });
+  ProceduralPbrTextureFactory.apply(material, 'soil', 1.2);
   const mesh = new THREE.Mesh(geo, material);
   mesh.name = 'AshGround';
   mesh.receiveShadow = true;

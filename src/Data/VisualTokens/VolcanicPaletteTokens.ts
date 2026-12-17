@@ -105,8 +105,8 @@ export const VolcanicPaletteTokens = Object.freeze({
   ),
   ExposedSoil: token(
     'ExposedSoil',
-    '걷어낸 일반 토양: 따뜻한 황토·갈색 흙 (추후 잔디와 어울리는 톤)',
-    { min: '#6E4E37', max: '#7D5A40' },
+    '걷어낸 일반 토양: 비옥한 짙은 화산토 (수정사항 #2, 추후 잔디와 어울리는 톤)',
+    { min: '#3B2B22', max: '#523B2D' },
     { roughness: { min: 0.95, max: 1 }, metallic: { min: 0, max: 0 }, emissive: false, defaultEmissiveIntensity: NONE },
   ),
   MoltenVeinGold: token(

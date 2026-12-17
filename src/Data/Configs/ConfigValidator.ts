@@ -111,6 +111,12 @@ export class ConfigValidator {
           baseValue: this.number(o.baseValue, `${path}.baseValue`),
           factorPerLevel: this.number(o.factorPerLevel, `${path}.factorPerLevel`),
         };
+      case 'cycleRate':
+        return {
+          kind,
+          baseCycleDurationSec: this.number(o.baseCycleDurationSec, `${path}.baseCycleDurationSec`, Number.MIN_VALUE),
+          factorPerLevel: this.number(o.factorPerLevel, `${path}.factorPerLevel`),
+        };
       default:
         return {
           kind: 'additiveStep',

@@ -29,7 +29,9 @@ export interface ChiselHarvestConfig {
   };
   readonly impactFeel: {
     readonly crackStages: number;
-    readonly chipCountPerStrike: number;
+    /** 타격마다 튀는 작은 암석 조각 수 [min, max] (수정사항 #2: 4~6). */
+    readonly chipCountMin: number;
+    readonly chipCountMax: number;
     readonly sparkCountPerStrike: number;
   };
   /** 비대칭 4단계 해머 타임라인 (HarvestFormulas.evaluateHammerTimeline). */
@@ -54,6 +56,8 @@ export interface ChiselHarvestConfig {
   };
   /** 5대 임팩트 주스. */
   readonly impactJuice: {
+    /** 백스윙 동안 카메라가 따라 올라가는 각도 (힘 모으기). */
+    readonly windupCameraPitchDeg: number;
     readonly strikePitchDeg: number;
     readonly strikeRollDeg: number;
     readonly shatterPitchDeg: number;
@@ -72,6 +76,28 @@ export interface ChiselHarvestConfig {
     readonly tileSquashDampingRatio: number;
     readonly shatterEmberCount: number;
     readonly shatterDustCount: number;
+    /** 타격 지점 지면 방사형 충격파 링 (데칼) 최대 반경·지속. */
+    readonly shockwaveRingRadiusMeters: number;
+    readonly shockwaveRingDurationSec: number;
+    /** 파괴 시 바닥 먼지 링 반경. */
+    readonly shatterDustRingRadiusMeters: number;
+  };
+  /** 수정사항 #2: 해머 암 3D 호(Arc) 스윙 궤적 (뷰모델). */
+  readonly hammerSwing: {
+    /** 백스윙 때 팔을 치켜드는 오프셋 (+X 오른쪽, +Y 위, +Z 뒤, m). */
+    readonly windupRaiseMeters: readonly [number, number, number];
+    /** 백스윙 손목·팔꿈치 젖힘 각도. */
+    readonly windupWristBackDeg: number;
+    /** 내려찍기 끝 자세 회전 (pitch 아래, roll 안쪽). */
+    readonly strikePitchDeg: number;
+    readonly strikeRollDeg: number;
+    /** 내려찍기 끝 위치 오프셋 (중앙 하단 조준점 쪽, m). */
+    readonly strikeReachMeters: readonly [number, number, number];
+    /** 스윙 트레일 리본 표시 시간·색. */
+    readonly trailDurationSec: number;
+    readonly trailColor: string;
+    /** 반동 바운스로 튕겨 오르는 높이. */
+    readonly reboundLiftMeters: number;
   };
   readonly shatterPhysics: {
     readonly shardPoolSize: number;
@@ -129,6 +155,12 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
   const o = v.section(r.orePickup, 'orePickup');
   const e = v.section(r.tierEvolution, 'tierEvolution');
   const a = v.section(r.audio, 'audio');
+  const w = v.section(r.hammerSwing, 'hammerSwing');
+  const vec3 = (value: unknown, path: string): readonly [number, number, number] => {
+    const list = v.array(value as never, path);
+    if (list.length !== 3) v.issues.push(`${path}: [x, y, z] 세 값이어야 합니다`);
+    return [0, 1, 2].map((k) => v.number(list[k] as never, `${path}[${k}]`, -2, 2)) as unknown as readonly [number, number, number];
+  };
   const int = (value: unknown, path: string, min: number, max: number) => {
     const n = v.number(value as never, path, min, max);
     if (!Number.isInteger(n)) v.issues.push(`${path}: 정수여야 합니다`);
@@ -153,7 +185,8 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
     },
     impactFeel: {
       crackStages: int(f.crackStages, 'impactFeel.crackStages', 2, 6),
-      chipCountPerStrike: int(f.chipCountPerStrike, 'impactFeel.chipCountPerStrike', 0, 32),
+      chipCountMin: int(f.chipCountMin, 'impactFeel.chipCountMin', 0, 32),
+      chipCountMax: int(f.chipCountMax, 'impactFeel.chipCountMax', 0, 32),
       sparkCountPerStrike: int(f.sparkCountPerStrike, 'impactFeel.sparkCountPerStrike', 0, 64),
     },
     hammerTimeline: {
@@ -170,6 +203,7 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
       reloadShare: v.number(h.reloadShare, 'hammerTimeline.reloadShare', 0.1, 0.95),
     },
     impactJuice: {
+      windupCameraPitchDeg: v.number(j.windupCameraPitchDeg, 'impactJuice.windupCameraPitchDeg', 0, 5),
       strikePitchDeg: v.number(j.strikePitchDeg, 'impactJuice.strikePitchDeg', -10, 0),
       strikeRollDeg: v.number(j.strikeRollDeg, 'impactJuice.strikeRollDeg', 0, 5),
       shatterPitchDeg: v.number(j.shatterPitchDeg, 'impactJuice.shatterPitchDeg', -10, 0),
@@ -188,6 +222,19 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
       tileSquashDampingRatio: v.number(j.tileSquashDampingRatio, 'impactJuice.tileSquashDampingRatio', 0.05, 1),
       shatterEmberCount: int(j.shatterEmberCount, 'impactJuice.shatterEmberCount', 0, 96),
       shatterDustCount: int(j.shatterDustCount, 'impactJuice.shatterDustCount', 0, 64),
+      shockwaveRingRadiusMeters: v.positive(j.shockwaveRingRadiusMeters, 'impactJuice.shockwaveRingRadiusMeters'),
+      shockwaveRingDurationSec: v.positive(j.shockwaveRingDurationSec, 'impactJuice.shockwaveRingDurationSec'),
+      shatterDustRingRadiusMeters: v.positive(j.shatterDustRingRadiusMeters, 'impactJuice.shatterDustRingRadiusMeters'),
+    },
+    hammerSwing: {
+      windupRaiseMeters: vec3(w.windupRaiseMeters, 'hammerSwing.windupRaiseMeters'),
+      windupWristBackDeg: v.number(w.windupWristBackDeg, 'hammerSwing.windupWristBackDeg', 0, 90),
+      strikePitchDeg: v.number(w.strikePitchDeg, 'hammerSwing.strikePitchDeg', -120, 0),
+      strikeRollDeg: v.number(w.strikeRollDeg, 'hammerSwing.strikeRollDeg', -60, 60),
+      strikeReachMeters: vec3(w.strikeReachMeters, 'hammerSwing.strikeReachMeters'),
+      trailDurationSec: v.positive(w.trailDurationSec, 'hammerSwing.trailDurationSec'),
+      trailColor: v.string(w.trailColor, 'hammerSwing.trailColor'),
+      reboundLiftMeters: v.number(w.reboundLiftMeters, 'hammerSwing.reboundLiftMeters', 0, 0.3),
     },
     shatterPhysics: {
       shardPoolSize: int(s.shardPoolSize, 'shatterPhysics.shardPoolSize', 1, 512),
@@ -242,6 +289,8 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
   const ij = config.impactJuice;
   if (!/^#[0-9A-Fa-f]{6}$/.test(ij.flashColor)) v.issues.push(`impactJuice.flashColor: #RRGGBB 형식이어야 합니다 (${ij.flashColor})`);
   if (ij.shatterPitchDeg > ij.strikePitchDeg) v.issues.push('impactJuice: 파괴 펀치가 일반 타격 펀치보다 강해야 합니다');
+  if (config.impactFeel.chipCountMin > config.impactFeel.chipCountMax) v.issues.push('impactFeel: chipCountMin ≤ chipCountMax여야 합니다');
+  if (!/^#[0-9A-Fa-f]{6}$/.test(config.hammerSwing.trailColor)) v.issues.push('hammerSwing.trailColor: #RRGGBB 형식이어야 합니다');
   const sp = config.shatterPhysics;
   if (sp.shardsPerNodeMin > sp.shardsPerNodeMax) v.issues.push('shatterPhysics: shardsPerNodeMin ≤ shardsPerNodeMax여야 합니다');
   if (sp.shardsPerNodeMax > sp.shardPoolSize) v.issues.push('shatterPhysics: 노드당 최대 파편 수가 풀 크기보다 큽니다');

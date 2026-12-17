@@ -291,6 +291,7 @@ export class Step2DebugHarness {
       history: () => this.history.slice(),
       setTier: (tier: ChiselTier) => d.viewmodel.setChiselTier(tier),
       viewmodel: () => d.viewmodel.getState(),
+      tuneArm: (patch: Record<string, number>) => d.viewmodel.debugTuneIdlePose(patch),
       setGauge: (ratio: number) => {
         this.gaugeLow = ratio <= d.balance.gauge.warningThresholdRatio;
         if (d.exterior) d.exterior.setGaugeRatio(ratio);

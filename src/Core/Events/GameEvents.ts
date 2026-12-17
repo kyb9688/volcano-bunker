@@ -129,6 +129,16 @@ export interface ScannerPulseEvent {
   readonly originZ: number;
   readonly radiusMeters: number;
   readonly signalCount: number;
+  /** 수정사항 #2: 가장 가까운 매몰 파츠의 방향·근접도 문구 (위치 표시 없음). 없으면 null. */
+  readonly partHint?: string | null;
+}
+
+/** 수정사항 #2: 매몰 파츠 위 지각 셀이 절반 이상 걷혀 파츠가 지면 위로 드러났다. */
+export interface SubsurfacePartDiscoveredEvent {
+  readonly partId: ExosuitPartId;
+  readonly x: number;
+  readonly z: number;
+  readonly clearedRatio: number;
 }
 
 /** Step 4 추가: 귀환 시퀀스 단계 (정상 제염 / 긴급 강제 회수). */
@@ -293,6 +303,7 @@ export interface GameEventMap {
   StrikeBlocked: StrikeBlockedEvent;
   CoolantUsed: CoolantUsedEvent;
   ScannerPulse: ScannerPulseEvent;
+  SubsurfacePartDiscovered: SubsurfacePartDiscoveredEvent;
   SortieReturn: SortieReturnEvent;
   InteractionFocusChanged: InteractionFocusChangedEvent;
   CarrySlotChanged: CarrySlotChangedEvent;

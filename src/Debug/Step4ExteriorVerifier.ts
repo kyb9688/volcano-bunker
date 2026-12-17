@@ -311,13 +311,11 @@ function testCluesAndScanner(): TestResult {
     const sim = createSim();
     for (const p of partsConfig.parts) {
       const node = sim.ex.partField.nodeFor(p.partId);
-      const h = node.clue.heightMeters;
-      t.check(`${p.partId} 단서 높이 2.5~4.0m (${p.verticalClueType})`, h >= 2.5 && h <= 4.0, `${h.toFixed(2)} m`);
-      // 0.8m 눈높이, 25m 앞(벙커 쪽)에서 단서 꼭대기가 지형·노드에 가리지 않는가
+      // 수정사항 #2: 돔·수직 단서 없이 지면 −0.05 ~ +0.02에 묻혀 셀 아래 숨는다
       const base = node.basePosition;
-      const eye = new THREE.Vector3(base.x, evaluateGroundHeight(zonesConfig, base.x, base.z + 25) + droneConfig.eyeHeightMeters, base.z + 25);
-      const clueTop = new THREE.Vector3(base.x, base.y + h - 0.1, base.z);
-      t.check(`${p.partId} 단서 꼭대기가 25m 밖 0.8m 눈높이에서 보임`, lineOfSight(sim, eye, clueTop, QUERY_WORLD_AND_NODES, 1.5), `eye z ${eye.z.toFixed(1)}`);
+      const ground = evaluateGroundHeight(zonesConfig, base.x, base.z);
+      t.check(`${p.partId} 몸체 y ${(base.y - ground).toFixed(2)} ~ +${(base.y - ground + node.type.heightMeters).toFixed(2)} (−0.05 ~ +0.02)`, Math.abs(base.y - ground + 0.05) < 1e-6 && base.y - ground + node.type.heightMeters <= 0.0201);
+      t.check(`${p.partId} 처음엔 묻혀 있음 (드러남 X · 충돌체 꺼짐)`, !node.isRevealed && !node.collider.isEnabled());
       t.check(`${p.partId} 노드가 설정 좌표에 묻힘`, Math.abs(base.x - p.spawnPosition[0]) < 1e-9 && Math.abs(base.z - p.spawnPosition[2]) < 1e-9);
       t.equal(`${p.partId} 내구도·요구 티어 = 설정`, `${node.maxDurability}/${node.requiredToolTier}`, `${p.shellDurability}/${p.requiredChiselTier}`);
     }
@@ -343,7 +341,7 @@ function testCluesAndScanner(): TestResult {
     const vis = sim.ex.scanner.visiblePings().find((p) => p.nodeId === 'PART_Legs');
     t.check('링이 닿은 뒤 Legs 핑 표시', !!vis);
     const dist = Math.round(Math.hypot(legs.basePosition.x - sim.rig.interpolatedPosition.x, legs.basePosition.z - sim.rig.interpolatedPosition.z));
-    t.equal('거리 글자 "PART SIGNAL 18m"', vis?.label, `PART SIGNAL ${dist}m`);
+    t.check('파츠 핑은 글자 없음 (방향·근접도만 토스트로)', !vis?.label, `${vis?.label}`);
     t.equal('드론-파츠 거리 18m', dist, 18);
     t.near('핑 유지 = 3.5초', legsPing.expireAtSec - legsPing.revealAtSec, zonesConfig.scanner.pingHighlightDurationSec, 1e-9);
     run(sim, legsPing.expireAtSec - sim.time + 0.05);
@@ -380,7 +378,7 @@ function testDrain(): TestResult {
     t.near('1-C 소모율 = 1.25 × 2.5 / (1 + 0)', rateC, evaluateGaugeDrainPerSec(GP.baseDrainPerSec, 2.5, cr), 1e-6);
     t.near('1-C / 1-A 비율 = 2.5 (수식 비율)', rateC / rateA, 2.5, 1e-6);
     t.near('1-B 소모율 = 1.25 × 1.6', measure(0, -70, 4), GP.baseDrainPerSec * 1.6, 1e-6);
-    t.near('냉각 업그레이드 Lv3: 1-C 소모율 = 3.125 / (1 + 0.5)', evaluateGaugeDrainPerSec(GP.baseDrainPerSec, 2.5, effectAt('ThermalCooling', 3)), 3.125 / 1.5, 1e-9);
+    t.near('냉각 업그레이드 Lv3: 1-C 소모율 = base × 2.5 / (1 + 0.5)', evaluateGaugeDrainPerSec(GP.baseDrainPerSec, 2.5, effectAt('ThermalCooling', 3)), (GP.baseDrainPerSec * 2.5) / 1.5, 1e-9);
 
     // 타격 열 부하: 한 번 = +0.45, 프레임마다 −1.8·dt, 총 소모에 반영
     teleport(sim, 0, -130, 0, -20);
@@ -527,10 +525,10 @@ function testEmergencyReturn(): TestResult {
     t.equal('리포트 손실 3', sim.ex.returns.report?.lost[RawMaterialType.VolcanicSlag], 3);
     t.equal('Legs → BuriedInField (영구 손실 없음)', sim.parts.stateOf('Legs'), PartLifecycleState.BuriedInField);
     const node = sim.ex.partField.nodeFor('Legs');
-    t.check('Legs 노드 즉시 재스폰 (파쇄 해제·충돌체 켜짐)', !node.isShattered && node.collider.isEnabled());
+    t.check('Legs 노드 즉시 재스폰 (파쇄 해제)', !node.isShattered);
     t.check('재스폰 좌표 = [-6.5, 0, -34] (+ 지형 높이)', node.basePosition.x === -6.5 && node.basePosition.z === -34 && Math.abs(node.basePosition.y) < 0.12, `(${node.basePosition.x}, ${node.basePosition.y.toFixed(3)}, ${node.basePosition.z})`);
     t.equal('재스폰 노드 내구도 가득', node.currentDurability, node.maxDurability);
-    t.check('수직 단서 다시 켜짐', node.clue.root.visible);
+    t.check('재스폰 파츠는 다시 땅에 묻힘 (드러남 해제)', !node.isRevealed);
     t.check('리포트: 파츠 신호 재감지', sim.ex.returns.report?.partsRespawned.some((r) => r.partId === 'Legs') ?? false);
     t.equal('적재함 비움', sim.cargo.currentLoad, 0);
     t.equal('리포트 단계', sim.ex.returns.phase, 'emergencyReport');
@@ -556,6 +554,14 @@ function testTierBlockAndLooseOre(): TestResult {
     const sim = createSim();
     // 산소 백팩 (요구 티어 2)을 Tier 1으로 친다
     const pack = sim.ex.partField.nodeFor('OxygenBackpack');
+    // 매몰 파츠: 덮개 돌을 절반(드러남 기준)만 걷어 드러낸 뒤 친다 (전부 걷으면 자동 수거)
+    const covers = sim.ex.discovery.coveringCellIds(pack);
+    for (const id of covers.slice(0, Math.ceil(covers.length * 0.5))) {
+      const cell = sim.ex.tiles.get(id);
+      if (cell && !cell.isShattered) cell.applyStrike({ damage: 1e6, toolTier: 99, hitPoint: cell.centroid(), hitNormal: { x: 0, y: 1, z: 0 }, direction: { x: 0, y: -1, z: 0 }, spreadsCracks: false, timestampSec: 0 });
+    }
+    run(sim, 1.2);
+    t.check('덮개를 걷으면 파츠가 드러남', pack.isRevealed);
     teleport(sim, pack.basePosition.x, pack.basePosition.z + 1.75, 0, -12);
     run(sim, 0.3);
     t.equal('조준: 산소 백팩 노드', sim.kit.tool.currentTarget?.node.nodeId, 'PART_OxygenBackpack');
@@ -595,7 +601,7 @@ function testConfigs(): TestResult {
   t.run('cfg', () => {
     const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
     t.equal('구역 3개', zonesConfig.zones.length, 3);
-    t.equal('BaseDrainPerSec 1.25', GP.baseDrainPerSec, 1.25);
+    t.equal('BaseDrainPerSec 2.35', GP.baseDrainPerSec, 2.35);
     t.equal('스캔 반경 28 = 밸런스 PartScannerRange 기본값', effectAt('PartScannerRange'), 28);
     const z1 = clone(rawZones);
     z1.zones[2].zoneHeatMultiplier = 3;

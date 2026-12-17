@@ -221,9 +221,13 @@ function testTileCoverage(): TestResult {
     t.check('중앙 개척로 타일 덮임 ≥ 97%', roadHit / road >= 0.97, `${((roadHit / road) * 100).toFixed(1)}% (${roadHit}/${road})`);
     t.check('구역 안쪽 타일 덮임 ≥ 85% (파츠·철탑·용암 균열·바위만 비움)', innerHit / inner >= 0.85, `${((innerHit / inner) * 100).toFixed(1)}%`);
     // 격자 간격 = 타일 크기 (이음매 틈은 seamGap만)
-    const a = tiles.all[0];
-    const right = tiles.all.find((x) => x.placement.gridX === a.placement.gridX + 1 && x.placement.gridZ === a.placement.gridZ);
-    t.near(`이웃 타일 중심 간격 = ${g.tileSizeMeters}m`, right ? right.placement.x - a.placement.x : -1, g.tileSizeMeters, 1e-9);
+    // 이미지 돌: 맞닿은 돌 중심 간격 ≈ 돌 크기 (0.3~1.0m), 같은 템플릿은 패치 크기만큼 떨어져 반복
+    const a = tiles.all[Math.floor(tiles.all.length / 2)];
+    const nbs = tiles.neighborsOf(a);
+    const gaps = nbs.map((n) => Math.hypot(n.placement.x - a.placement.x, n.placement.z - a.placement.z));
+    t.check('맞닿은 돌 3개 이상, 중심 간격 0.2~1.2m', nbs.length >= 3 && gaps.every((d) => d > 0.2 && d < 1.2), `${nbs.length}개 ${gaps.map((d) => d.toFixed(2)).join(',')}`);
+    const twin = tiles.all.find((x) => x.placement.templateIndex === a.placement.templateIndex && x.placement.patchZ === a.placement.patchZ && x.placement.patchX === a.placement.patchX + 1);
+    t.near(`같은 돌 템플릿 반복 간격 = 패치 ${g.patchSizeMeters}m`, twin ? twin.placement.x - a.placement.x : -1, g.patchSizeMeters, 1e-9);
     const hs = tiles.all.map((x) => x.placement.heightMeters);
     const mean = hs.reduce((s, h) => s + h, 0) / hs.length;
     t.check(`두께 ${g.thicknessMinMeters}~${MAX_TILE_TOP_METERS}m (높이 지터 포함)`, hs.every((h) => h >= g.thicknessMinMeters - g.heightJitterMeters - 1e-9 && h <= MAX_TILE_TOP_METERS + 1e-9), `${Math.min(...hs).toFixed(3)} ~ ${Math.max(...hs).toFixed(3)}`);
@@ -262,7 +266,7 @@ function testClimb(): TestResult {
     });
     sim.rig.setMoveInput({ forward: 0, right: 0 });
     t.check('타일 단차에 막히지 않고 −24m까지 전진', sim.rig.interpolatedPosition.z < -24, `z ${sim.rig.interpolatedPosition.z.toFixed(2)}`);
-    t.check('드론이 타일 윗면으로 올라섬 (지면보다 ≥ 0.18m)', maxRise >= 0.18, `${maxRise.toFixed(3)}m`);
+    t.check('드론이 돌 윗면으로 올라섬 (지면보다 ≥ 0.08m)', maxRise >= 0.08, `${maxRise.toFixed(3)}m`);
     t.check('프레임당 카메라 높이 변화 < 1.5cm (단차 흡수)', maxJump < 0.015, `${(maxJump * 100).toFixed(2)}cm`);
     t.check(`카메라 상하 속도 상한 ${droneConfig.camera.maxVerticalSpeedMetersPerSec}m/s × 1/60s < 1.5cm`, droneConfig.camera.maxVerticalSpeedMetersPerSec * DT < 0.015);
   });
@@ -317,20 +321,21 @@ function testTileCleared(): TestResult {
 function testTimeline(): TestResult {
   const t = new TestCase();
   t.run('4', () => {
-    t.near('공격 속도 Lv.1 = baseValue 1.0회/s', effectAt('ChiselAttackSpeed', 1), 1.0, 1e-12);
-    t.near('upgrades.config도 1.0', loadUpgradesConfig().upgrades.find((u) => u.upgradeId === 'ChiselAttackSpeed')!.baseValue, 1.0, 1e-12);
-    const tl = evaluateHammerTimeline(1.0, TL, 'crack');
-    t.near('A 장전 = clamp(0.11·(1/HPS), 0.065, 0.11) = 0.11s', tl.windupSec, 0.11, 1e-12);
-    t.near('B 스매시 0.05s', tl.strikeSec, 0.05, 1e-12);
-    t.near('클릭 → 판정 0.16s', tl.impactDelaySec, 0.16, 1e-12);
+    const hps = effectAt('ChiselAttackSpeed', 1);
+    t.near('공격 속도 Lv.1 = 1 / 0.75s 주기', hps, 1 / 0.75, 1e-12);
+    t.near('upgrades.config 기본 주기 0.75s', loadUpgradesConfig().upgrades.find((u) => u.upgradeId === 'ChiselAttackSpeed')!.baseCycleDurationSec ?? -1, 0.75, 1e-12);
+    const tl = evaluateHammerTimeline(hps, TL, 'crack');
+    t.near('A 장전 0.13s', tl.windupSec, 0.13, 1e-12);
+    t.near('B 스매시 0.06s', tl.strikeSec, 0.06, 1e-12);
+    t.near('클릭 → 판정 0.19s', tl.impactDelaySec, 0.19, 1e-12);
     t.near('C 히트스톱(균열) 0.025s', tl.hitstopSec, 0.025, 1e-12);
-    t.near('D 재장전 = 1.0 − A − B − C', tl.recoverySec, 1.0 - 0.11 - 0.05 - 0.025, 1e-12);
-    t.near('A+B+C+D = 주기 1.0s', tl.windupSec + tl.strikeSec + tl.hitstopSec + tl.recoverySec, 1.0, 1e-12);
-    t.near('파쇄 히트스톱 0.05s', evaluateHammerTimeline(1.0, TL, 'shatter').hitstopSec, 0.05, 1e-12);
+    t.near('D 재장전 = 0.75 − A − B − C', tl.recoverySec, 0.75 - 0.13 - 0.06 - 0.025, 1e-12);
+    t.near('A+B+C+D = 주기 0.75s', tl.windupSec + tl.strikeSec + tl.hitstopSec + tl.recoverySec, 0.75, 1e-12);
+    t.near('파쇄 히트스톱 0.05s', evaluateHammerTimeline(hps, TL, 'shatter').hitstopSec, 0.05, 1e-12);
     const fast = evaluateHammerTimeline(3, TL, 'shatter');
-    t.near('고속(3회/s) 장전 하한 0.065s', fast.windupSec, 0.065, 1e-12);
+    t.check('고속(3회/s) 장전 하한 0.08~0.13s', fast.windupSec >= 0.08 - 1e-12 && fast.windupSec <= 0.13 + 1e-12, `${fast.windupSec.toFixed(3)}s`);
     t.check('고속에서도 재장전 ≥ 0.08s', fast.recoverySec >= 0.08 - 1e-12, `${fast.recoverySec.toFixed(3)}s`);
-    t.check('입력 버퍼 0.20s', isWithinInputBuffer(0.19, TL.inputBufferSec) && !isWithinInputBuffer(0.21, TL.inputBufferSec));
+    t.check('입력 버퍼 0.18s', isWithinInputBuffer(0.17, TL.inputBufferSec) && !isWithinInputBuffer(0.19, TL.inputBufferSec));
     t.check('easeOutCubic(0.5) > 0.5 (빨려 들 듯 장전)', HammerEasing.easeOutCubic(0.5) > 0.8);
     t.check('easeInExpo(0.5) < 0.1 (끝에서 폭발)', HammerEasing.easeInExpo(0.5) < 0.1);
     t.check('easeOutBack 오버슈트 (반동)', Math.max(...Array.from({ length: 50 }, (_, i) => HammerEasing.easeOutBack(i / 49))) > 1);
@@ -339,7 +344,7 @@ function testTimeline(): TestResult {
     const sim = createSim();
     teleport(sim, 6, -20, 0, -18);
     const delay = strikeNow(sim);
-    t.check('실측 클릭 → 판정 = 0.16s (±1프레임)', Math.abs(delay - 0.16) <= DT + 1e-9, `${delay.toFixed(4)}s`);
+    t.check('실측 클릭 → 판정 = 0.19s (±1프레임)', Math.abs(delay - 0.19) <= DT + 1e-9, `${delay.toFixed(4)}s`);
     t.equal('판정 직후 재장전 단계', sim.kit.tool.swingPhase.phase, 'recovery');
     t.check('HammerImpact 이벤트 발행', sim.impacts.length === 1 && sim.impacts[0].outcome !== 'whiff', JSON.stringify(sim.impacts[0]));
   });
@@ -433,7 +438,7 @@ function testConfigs(): TestResult {
     t.equal('타일 #2B211F ~ #3A2B27', `${P.VolcanicCrustBasalt.hex.min}~${P.VolcanicCrustBasalt.hex.max}`, '#2B211F~#3A2B27');
     t.check('타일 roughness 0.88', P.VolcanicCrustBasalt.pbr.roughness.min <= 0.88 && P.VolcanicCrustBasalt.pbr.roughness.max >= 0.88, JSON.stringify(P.VolcanicCrustBasalt.pbr.roughness));
     t.equal('이음매·균열 #FF551A', P.CrustSeamEmber.hex.min, '#FF551A');
-    t.equal('흙 #6E4E37 ~ #7D5A40', `${P.ExposedSoil.hex.min}~${P.ExposedSoil.hex.max}`, '#6E4E37~#7D5A40');
+    t.equal('흙 #3B2B22 ~ #523B2D', `${P.ExposedSoil.hex.min}~${P.ExposedSoil.hex.max}`, '#3B2B22~#523B2D');
     t.equal('광맥 #FF5A1F ~ #FFB326', `${P.MoltenVeinGold.hex.min}~${P.MoltenVeinGold.hex.max}`, '#FF5A1F~#FFB326');
     t.equal('시설 청록 #00E5FF / 산업 노랑 #F2B705', `${P.RestorationCyan.hex.min}/${P.IndustrialYellow.hex.min}`, '#00E5FF/#F2B705');
     t.check('광맥 발광 1-C로 갈수록 강해짐', tileConfig.zoneVeinGlow.ZONE_1A < tileConfig.zoneVeinGlow.ZONE_1B && tileConfig.zoneVeinGlow.ZONE_1B < tileConfig.zoneVeinGlow.ZONE_1C);

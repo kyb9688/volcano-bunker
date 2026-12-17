@@ -27,10 +27,10 @@
       "id": "ChiselAttackSpeed",
       "displayName": "치즐 타격 속도",
       "effectKey": "HitsPerSec",
-      "effectFormula": { "kind": "linearMultiplier", "baseValue": 1.0, "factorPerLevel": 0.12 },
+      "effectFormula": { "kind": "cycleRate", "baseCycleDurationSec": 0.75, "factorPerLevel": 0.12 },
       "costs": [{ "currency": "RebuildAlloy", "formula": { "kind": "exponentialCost", "baseCost": 10, "growthRate": 1.5 } }],
       "provisional": true,
-      "provisionalNote": "BaseHitsPerSec 1.0(대규모 개편 명세: 1초 1타, 성장 여지), 비용 임시값. factor 0.12는 명세값."
+      "provisionalNote": "수정사항 #2: 기본 주기 0.75초(1/0.75 회/s), factor 0.12는 명세값. 비용 임시값."
     },
     {
       "id": "DroneBatteryMax",
