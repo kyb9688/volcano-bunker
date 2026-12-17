@@ -90,8 +90,20 @@ import './style.css';
 const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.1;
 
+/** index.html의 시작 화면 문구 (모듈을 받는 동안부터 보인다). */
+function setBootStatus(text: string): void {
+  const el = document.getElementById('boot-status');
+  if (el) el.textContent = text;
+}
+
+function hideBootStatus(): void {
+  document.getElementById('boot-screen')?.remove();
+}
+
 async function boot(): Promise<void> {
+  setBootStatus('물리 엔진 준비 중');
   await RAPIER.init();
+  setBootStatus('벙커 짓는 중');
   if (new URLSearchParams(window.location.search).get('verify') === '1') {
     await runVerifiers();
   }
@@ -608,6 +620,13 @@ async function boot(): Promise<void> {
     renderer.setSize(w, h);
     post.setSize(w, h, pixelRatio);
   });
+
+  // ── 셰이더 미리 컴파일 ──
+  // 첫 프레임에 셰이더 수십 개를 하나씩 컴파일하면 검은 화면이 수 초 이어진다.
+  // KHR_parallel_shader_compile로 벙커·외부·뷰모델 재질을 한꺼번에 병렬 컴파일한 뒤 루프를 시작한다 (첫 출격 때 멈춤도 없앤다).
+  setBootStatus('셰이더 준비 중');
+  await Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(viewmodelScene, viewmodelCamera)]);
+  hideBootStatus();
 
   // ── 고정 틱 루프 ──
   const localVelocity = new THREE.Vector2();

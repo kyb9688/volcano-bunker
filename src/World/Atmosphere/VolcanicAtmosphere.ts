@@ -40,6 +40,7 @@ export class VolcanicAtmosphere {
   private readonly sunDir = new THREE.Vector3();
   private readonly snap = new THREE.Vector3();
   private sun: THREE.DirectionalLight | null = null;
+  private renderer: THREE.WebGLRenderer | null = null;
 
   constructor(opts: VolcanicAtmosphereOptions = DEFAULT_ATMOSPHERE) {
     this.opts = opts;
@@ -133,6 +134,7 @@ export class VolcanicAtmosphere {
     sun.shadow.normalBias = 0.03;
     if (!sun.target.parent) scene.add(sun.target);
     this.sun = sun;
+    this.renderer = renderer;
   }
 
   /** 외부 메시 전체에 그림자 주고받기 켜기 (불투명 표준 재질만). */
@@ -148,13 +150,15 @@ export class VolcanicAtmosphere {
 
   /**
    * 매 프레임: 하늘 돔을 눈 위치에 두고, 그림자 카메라를 관찰 지점 중심으로 옮긴다 (텍셀 단위 스냅으로 떨림 방지).
-   * 실내(벙커)에서는 그림자를 끈다 (지붕 그림자가 실내 조명을 덮지 않도록).
+   * 실내(벙커)에서는 그림자 맵 갱신을 멈춘다. castShadow는 켜 둔 채로 둔다:
+   * castShadow를 바꾸면 그림자 개수가 셰이더 키에 들어가 출격·귀환 때마다 모든 재질 셰이더가 다시 컴파일된다 (수 초 멈춤).
+   * 벙커 메시는 그림자를 받지 않으므로 멈춘 그림자 맵이 실내에 비치지 않는다.
    */
   update(eye: THREE.Vector3, focus: THREE.Vector3, shadowsOn: boolean): void {
     this.sky.position.copy(eye);
     const sun = this.sun;
     if (!sun) return;
-    sun.castShadow = shadowsOn;
+    if (this.renderer) this.renderer.shadowMap.autoUpdate = shadowsOn;
     if (!shadowsOn) return;
     const texel = (this.opts.shadowExtentMeters * 2) / this.opts.shadowMapSize;
     this.snap.set(Math.round(focus.x / texel) * texel, Math.round(focus.y / texel) * texel, Math.round(focus.z / texel) * texel);
