@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { DroneRigConfig } from '../../../Data/Configs/DroneRigConfig.ts';
 import { VolcanicPaletteTokens } from '../../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 import type { FpvEffectState } from './FpvEffectState.ts';
@@ -135,6 +136,9 @@ const FpvFeedShader = {
   `,
 };
 
+/** UnrealBloom 설정 (수정사항 #2 명세 값). */
+export const BLOOM = { threshold: 0.88, strength: 0.38, radius: 0.35 } as const;
+
 export interface FpvPipelineOptions {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
@@ -150,6 +154,7 @@ export interface FpvPipelineOptions {
 export class FpvPostProcess {
   readonly composer: EffectComposer;
   readonly feedPass: ShaderPass;
+  readonly bloomPass: UnrealBloomPass;
 
   private readonly effects: FpvEffectState;
 
@@ -163,6 +168,10 @@ export class FpvPostProcess {
     viewmodelPass.clear = false;
     viewmodelPass.clearDepth = true;
     this.composer.addPass(viewmodelPass);
+
+    // 수정사항 #2: 블룸 (임계 0.88 · 세기 0.38 · 반경 0.35) — 용암·결정·불씨·LED만 은은하게 번진다
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold);
+    this.composer.addPass(this.bloomPass);
 
     this.composer.addPass(new OutputPass());
 

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { createSeededRandom } from '../../Core/Formulas/SeededRandom.ts';
-import type { RandomSource } from '../../Core/Formulas/SeededRandom.ts';
 import { GROUPS_WORLD } from '../../Core/Physics/CollisionGroups.ts';
 import type { ExteriorZonesConfig } from '../../Data/Configs/ExteriorZonesConfig.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 import { ProceduralPbrTextureFactory } from '../../Render/Textures/ProceduralPbrTextureFactory.ts';
 import { buildHeightSamples, evaluateGroundHeight, PYLON_OFFSET_X, TERRAIN_CELL_METERS } from './ExteriorLayout.ts';
-import type { ExteriorLayout, PropBox, WallSegment } from './ExteriorLayout.ts';
+import type { ExteriorLayout, PropBox } from './ExteriorLayout.ts';
+import { buildAshAndEmbers, buildCanyonRidges, buildOverpassRuins, buildStratovolcano } from './VolcanicBackdrop.ts';
 
 type RapierModule = typeof RAPIER;
 
@@ -37,7 +37,6 @@ export interface ExteriorWorldOptions {
 /** 대규모 개편 3: 지면 = 타일을 걷어낸 뒤 드러나는 갈색 흙 #6E4E37 ~ #7D5A40 (팔레트 토큰). */
 const ASH_DARK = new THREE.Color(VolcanicPaletteTokens.ExposedSoil.hex.min);
 /** 경계 능선·원경 바위: 현무암 지각 토큰과 같은 어두운 적갈색 계열. */
-const RIDGE_HEX = VolcanicPaletteTokens.VolcanicCrustBasalt.hex.max;
 const DRIFT_HEX = VolcanicPaletteTokens.VolcanicCrustBasalt.hex.min;
 const ASPHALT_HEX = VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min; // #2B2F36
 const LINE_YELLOW_HEX = '#EAB308';
@@ -94,14 +93,23 @@ export function buildExteriorVolcanicWorld(options: ExteriorWorldOptions): Exter
 
   if (visuals) {
     root.add(buildGroundMesh(config, layout, heights));
-    root.add(buildWalls(layout.walls, rng));
+    root.add(buildCanyonRidges(layout.walls, rng));
     root.add(buildRoads(config, layout));
     root.add(buildProps(config, layout.props));
     root.add(buildFloorReveals(config, layout));
     root.add(buildLavaStrips(config, layout, timed));
     root.add(buildBunkerAntenna(config, beacons));
     root.add(buildTransmissionPylon(config));
-    root.add(buildCaldera(config, timed));
+    root.add(buildStratovolcano(config.landmarks.calderaZ, timed));
+    root.add(buildAshAndEmbers(timed));
+    // 경계 능선 너머 옛 고가도로 잔해 (1-B·1-C 양옆)
+    const far = Math.max(...config.zones.map((z) => z.halfWidthMeters)) + 9;
+    root.add(buildOverpassRuins([
+      { x: -far, z: -62, yaw: 0.25, broken: false },
+      { x: -far - 2, z: -84, yaw: 0.3, broken: true },
+      { x: far + 1, z: -118, yaw: -0.2, broken: true },
+      { x: far, z: -140, yaw: -0.15, broken: false },
+    ]));
   }
 
   const blinkHz = lm.beaconBlinkHz;
@@ -204,38 +212,6 @@ function buildGroundMesh(config: ExteriorZonesConfig, layout: ExteriorLayout, he
   return mesh;
 }
 
-function buildWalls(walls: readonly WallSegment[], rng: RandomSource): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'BoundaryWalls';
-  const ash = new THREE.MeshStandardMaterial({ color: RIDGE_HEX, roughness: 0.95, flatShading: true });
-  const basalt = new THREE.MeshStandardMaterial({ color: DRIFT_HEX, roughness: 0.85, metalness: 0.05, flatShading: true });
-  for (const w of walls) {
-    // 상자 벽 대신 울퉁불퉁한 덩어리 여러 개로 능선을 쌓는다 (콜라이더는 상자 그대로)
-    const lengthAxis = w.halfZ >= w.halfX ? 'z' : 'x';
-    const span = (lengthAxis === 'z' ? w.halfZ : w.halfX) * 2;
-    const lumps = Math.max(2, Math.ceil(span / (w.flushEnds ? 2.0 : 3.2)));
-    for (let i = 0; i < lumps; i++) {
-      const u = (i + 0.5) / lumps - 0.5;
-      const geo = new THREE.IcosahedronGeometry(1, 1);
-      const p = geo.attributes.position as THREE.BufferAttribute;
-      for (let k = 0; k < p.count; k++) p.setXYZ(k, p.getX(k) * (0.85 + rng() * 0.3), p.getY(k) * (0.8 + rng() * 0.4), p.getZ(k) * (0.85 + rng() * 0.3));
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, w.kind === 'basalt' ? basalt : ash);
-      const along = u * span;
-      // 덩어리 정점은 최대 1.15배까지 부풀므로, 끝을 맞춰야 하는 벽은 덩어리 반폭을 간격/2.3 이하로 줄인다
-      const alongScale = w.flushEnds ? Math.min(2.2, span / lumps / 2.3) : 2.2;
-      const sx = lengthAxis === 'z' ? w.halfX * 1.5 : alongScale;
-      const sz = lengthAxis === 'z' ? alongScale : w.halfZ * 1.5;
-      mesh.scale.set(sx, w.height * (0.75 + rng() * 0.35), sz);
-      mesh.position.set(w.centerX + (lengthAxis === 'x' ? along : 0), w.height * 0.1, w.centerZ + (lengthAxis === 'z' ? along : 0));
-      // 끝을 맞춰야 하는 벽은 덩어리를 축에 맞춰 둔다 (임의 회전이면 길쭉한 덩어리가 격납고 벽 안으로 파고든다)
-      const spin = rng();
-      mesh.rotation.y = w.flushEnds ? (spin < 0.5 ? 0 : Math.PI) : spin * Math.PI;
-      group.add(mesh);
-    }
-  }
-  return group;
-}
 
 function buildRoads(config: ExteriorZonesConfig, layout: ExteriorLayout): THREE.Group {
   const group = new THREE.Group();
@@ -434,70 +410,6 @@ function buildTransmissionPylon(config: ExteriorZonesConfig): THREE.Group {
   return group;
 }
 
-/** 원거리 칼데라 실루엣 (−240m) + 거대한 연기 기둥. 물리 없음. */
-function buildCaldera(config: ExteriorZonesConfig, timed: Array<(t: number) => void>): THREE.Group {
-  const lm = config.landmarks;
-  const group = new THREE.Group();
-  group.name = 'CalderaSilhouette';
-  group.position.set(0, 0, lm.calderaZ);
-  const rock = new THREE.MeshStandardMaterial({ color: DRIFT_HEX, roughness: 1, flatShading: true });
-  const cone = new THREE.Mesh(new THREE.CylinderGeometry(38, 120, 70, 28, 3, true), rock);
-  const p = cone.geometry.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < p.count; i++) {
-    const a = Math.atan2(p.getZ(i), p.getX(i));
-    const k = 1 + 0.08 * Math.sin(a * 7) + 0.05 * Math.sin(a * 13 + 1);
-    p.setXYZ(i, p.getX(i) * k, p.getY(i) * (p.getY(i) > 0 ? 1 + 0.12 * Math.sin(a * 5) : 1), p.getZ(i) * k);
-  }
-  cone.geometry.computeVertexNormals();
-  cone.position.y = 30;
-  group.add(cone);
-  // 분화구 안쪽 붉은 빛
-  const vent = new THREE.Mesh(new THREE.CircleGeometry(36, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: LAVA_HEX, toneMapped: false, fog: true }));
-  vent.position.y = 62;
-  group.add(vent);
-  // 연기 기둥: 큰 입자 순환
-  const count = 60;
-  const seeds = new Float32Array(count * 4);
-  for (let i = 0; i < count; i++) seeds.set([Math.sin(i * 12.9898) * 14, Math.cos(i * 78.233) * 14, i / count, 0.6 + ((i * 17) % 10) / 20], i * 4);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
-  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
-  geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 160, 0), 200);
-  const smoke = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    uniforms: { uTime: { value: 0 } },
-    vertexShader: /* glsl */ `
-      attribute vec4 aSeed;
-      uniform float uTime;
-      varying float vAlpha;
-      varying float vT;
-      void main() {
-        float t = fract(uTime * 0.012 * aSeed.w + aSeed.z);
-        vec3 p = vec3(aSeed.x * (1.0 + t * 3.0) + t * t * 60.0, 60.0 + t * 230.0, aSeed.y * (1.0 + t * 3.0));
-        vAlpha = smoothstep(0.0, 0.08, t) * (1.0 - t);
-        vT = t;
-        vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = (9000.0 + 22000.0 * t) / max(1.0, -mv.z);
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: /* glsl */ `
-      varying float vAlpha;
-      varying float vT;
-      void main() {
-        float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.15, d) * vAlpha * 0.35;
-        vec3 col = mix(vec3(0.33, 0.26, 0.22), vec3(0.55, 0.53, 0.5), vT);
-        gl_FragColor = vec4(col, a);
-      }`,
-  });
-  group.add(new THREE.Points(geo, smoke));
-  timed.push((t) => {
-    smoke.uniforms.uTime.value = t;
-  });
-  return group;
-}
 
 /** 사각 격자 철탑: 네 기둥 + 층마다 가로대·X자 가새. 위로 갈수록 좁아진다. */
 function buildLatticeMast(height: number, baseHalf: number, topHalf: number, material: THREE.Material): THREE.Group {
@@ -544,5 +456,6 @@ function beaconTexture(): THREE.Texture | null {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 64);
   beaconTex = new THREE.CanvasTexture(canvas);
+  beaconTex.colorSpace = THREE.SRGBColorSpace;
   return beaconTex;
 }

@@ -32,8 +32,11 @@ export interface CrustTileSquashParams {
   readonly dampingRatio: number;
 }
 
+/** 가까우면 베벨·옆면까지, 이 거리(m)부터는 윗면만 그리는 LOD. */
+const CRUST_LOD_DISTANCE = 22;
+
 interface Chunk {
-  readonly mesh: THREE.Mesh | null;
+  readonly mesh: THREE.LOD | null;
   readonly tiles: CrustTile[];
 }
 
@@ -297,12 +300,23 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
         }
         cell++;
       }
-      let mesh: THREE.Mesh | null = null;
+      let mesh: THREE.LOD | null = null;
       if (material && grid) {
-        mesh = new THREE.Mesh(grid.build(inputs), material);
+        mesh = new THREE.LOD();
         mesh.name = `CrustStoneChunk_${key}`;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
+        const near = new THREE.Mesh(grid.build(inputs), material);
+        const far = new THREE.Mesh(grid.build(inputs, true), material);
+        near.name = `CrustStoneChunkNear_${key}`;
+        far.name = `CrustStoneChunkFar_${key}`;
+        for (const m of [near, far]) m.receiveShadow = true;
+        // LOD 거리는 청크 중심 기준이므로 청크 반지름(약 9.6m)만큼 더해 가까운 가장자리도 상세하게
+        const box = near.geometry.boundingBox!;
+        const center = box.getCenter(new THREE.Vector3());
+        mesh.position.copy(center);
+        near.position.copy(center).negate();
+        far.position.copy(center).negate();
+        mesh.addLevel(near, 0);
+        mesh.addLevel(far, CRUST_LOD_DISTANCE + box.getSize(new THREE.Vector3()).length() * 0.5);
         this.root.add(mesh);
       }
       this.chunks.push({ mesh, tiles: chunkTiles });
@@ -605,7 +619,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
 
   dispose(): void {
     for (const t of this.tiles) this.world.removeCollider(t.collider, false);
-    for (const c of this.chunks) c.mesh?.geometry.dispose();
+    for (const c of this.chunks) c.mesh?.levels.forEach((l) => (l.object as THREE.Mesh).geometry.dispose());
     this.textures?.dispose();
     this.tiles.length = 0;
     this.byHandle.clear();

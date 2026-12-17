@@ -415,7 +415,8 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
       new THREE.PlaneGeometry(140, 200).rotateX(-Math.PI / 2),
       new THREE.MeshStandardMaterial({ color: '#BEB9B0', roughness: 0.96, metalness: 0 }),
     );
-    ashApron.position.set(-halfW - 72, -ctx.origin.y - 0.04, -50);
+    // 외부 흙 바닥(y −0.04)과 같은 평면이면 깜빡이므로 조금 아래에 둔다
+    ashApron.position.set(-halfW - 72, -ctx.origin.y - 0.1, -50);
     ashApron.name = 'AirlockExteriorAshHorizon';
     ctx.root.add(ashApron);
     // 서북방 원경 매몰 송전탑 랜드마크 (문 열릴 때 지평선에 즉시 보임)

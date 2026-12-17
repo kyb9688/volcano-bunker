@@ -80,14 +80,17 @@ export class ImageSyncedCrustGrid {
     return c;
   }
 
-  build(stones: readonly StoneGeometryInput[]): THREE.BufferGeometry {
+  /**
+   * @param lite 먼 거리용: 윗면만 (베벨·옆면 없음, 삼각형 약 1/5). 윗면은 베벨 바깥 윤곽까지 넓혀 틈새 폭을 맞춘다.
+   */
+  build(stones: readonly StoneGeometryInput[], lite = false): THREE.BufferGeometry {
     let vCount = 0;
     let iCount = 0;
     for (const s of stones) {
       const n = s.placement.polygon.length / 2;
       const cap = this.cap(s.placement);
-      vCount += 5 * n;
-      iCount += cap.triangles.length + 4 * n * 3;
+      vCount += lite ? n : 5 * n;
+      iCount += cap.triangles.length + (lite ? 0 : 4 * n * 3);
     }
     const pos = new Float32Array(vCount * 3);
     const nor = new Float32Array(vCount * 3);
@@ -151,6 +154,10 @@ export class ImageSyncedCrustGrid {
         const nx = cap.normals[i * 2];
         const nz = cap.normals[i * 2 + 1];
         const bl = Math.hypot(nx * BEVEL_TILT, 1);
+        if (lite) {
+          capIdx.push(put(p.x + ox, top, p.z + oz, 0, 1, 0, imgU(ox), imgV(oz), s.cell, 0.85, 1));
+          continue;
+        }
         capIdx.push(put(p.x + ix, top, p.z + iz, 0, 1, 0, imgU(ix), imgV(iz), s.cell, 0.85, 1));
         bevIn.push(put(p.x + ix, top, p.z + iz, (nx * BEVEL_TILT) / bl, 1 / bl, (nz * BEVEL_TILT) / bl, imgU(ix), imgV(iz), s.cell, 0.9, 1));
         bevOut.push(put(p.x + ox, bevelBottom, p.z + oz, (nx * BEVEL_TILT) / bl, 1 / bl, (nz * BEVEL_TILT) / bl, imgU(ox), imgV(oz), s.cell, 1, 1));
@@ -160,6 +167,7 @@ export class ImageSyncedCrustGrid {
         sideBot.push(put(p.x + ox, bottom, p.z + oz, nx, 0, nz, sideU, sv - (bevelBottom - bottom) / P, s.cell, 1, 0));
       }
       for (let t = 0; t < cap.triangles.length; t += 3) tri(capIdx[cap.triangles[t]], capIdx[cap.triangles[t + 1]], capIdx[cap.triangles[t + 2]], 0, 1, 0);
+      if (lite) continue;
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n;
         const hx = (cap.normals[i * 2] + cap.normals[j * 2]) * 0.5;
