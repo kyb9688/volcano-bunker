@@ -198,6 +198,11 @@ export class FpvPostProcess {
     return this.feedPass.enabled;
   }
 
+  /** 장면을 실제로 그리는 렌더 타깃 (셰이더 예열 컴파일이 같은 키를 쓰도록: 톤매핑·색공간이 타깃에 따라 달라진다). */
+  get sceneRenderTarget(): THREE.WebGLRenderTarget {
+    return this.composer.readBuffer;
+  }
+
   setSize(width: number, height: number, pixelRatio: number): void {
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);

@@ -67,6 +67,7 @@ export class Stage1HarvestKit {
     this.targeter = new ForwardProjectionTargeter(o.rapier, o.world, this.field, o.chisel.targeting);
     this.shards = new ShardPool(o.rapier, o.world, o.chisel.shatterPhysics, this.rng);
     this.vfx = new ImpactVfx(this.rng);
+    this.vfx.configureGroundFlash(o.chisel.impactJuice.groundFlashRadiusMeters, o.chisel.impactJuice.groundFlashDurationSec);
 
     const down = new o.rapier.Ray({ x: 0, y: 3, z: 0 }, { x: 0, y: -1, z: 0 });
     const groundHeightAt = (x: number, z: number): number => {

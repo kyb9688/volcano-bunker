@@ -121,8 +121,8 @@ export class DroneRig implements IPlayerRig {
   }
 
   getCameraAnchor(): CameraAnchor {
-    // 대규모 개편: 파괴 타격 FOV 펀치 (72 → 75.5 → 72)
-    return { node: this.cameraRig.eyeNode, eyeHeightMeters: this.eyeHeightMeters, fovDeg: this.config.camera.fovDeg + this.cameraRig.fovPunchOffsetDeg };
+    // 해머 동적 FOV 줌 펀치 (들기 +2° → 타격 −6° / 막타 −9° → 탄성 복귀)
+    return { node: this.cameraRig.eyeNode, eyeHeightMeters: this.eyeHeightMeters, fovDeg: this.config.camera.fovDeg + this.cameraRig.fovOffsetDeg };
   }
 
   // ───────────── 조작 ─────────────

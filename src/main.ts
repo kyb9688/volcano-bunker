@@ -319,6 +319,7 @@ async function boot(): Promise<void> {
   };
   const aimBuffer = { origin: new THREE.Vector3(), forward: new THREE.Vector3(), pitchRad: 0 };
   drone.cameraRig.punchRecoveryLambda = chiselConfig.impactJuice.punchRecoveryLambda;
+  drone.cameraRig.fovSpringDampingRatio = chiselConfig.impactJuice.fovSpringDampingRatio;
   const harvest = new Stage1HarvestKit({
     rapier: RAPIER,
     world,
@@ -605,7 +606,30 @@ async function boot(): Promise<void> {
   // 첫 프레임에 셰이더 수십 개를 하나씩 컴파일하면 검은 화면이 수 초 이어진다.
   // KHR_parallel_shader_compile로 벙커·외부·뷰모델 재질을 한꺼번에 병렬 컴파일한 뒤 루프를 시작한다 (첫 출격 때 멈춤도 없앤다).
   setBootStatus('셰이더 준비 중');
-  await Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(viewmodelScene, viewmodelCamera)]);
+  // compileAsync는 보이는 물체만 컴파일하므로, 처음엔 숨어 있다가 타격 순간 켜지는 연출
+  // (바닥 섬광·충격파·파편·조각 균열·증기·스윙 리본 등)도 잠깐 켜서 함께 컴파일한다. 조명은 켜고 끄지 않는다 (조명 수가 셰이더 키라서).
+  // compile()은 호출 즉시(동기) 프로그램을 만들고 Promise는 병렬 링크 완료만 기다리므로, 숨김은 호출 직후 바로 되돌린다.
+  const warmUpHiddenEffects = (): Promise<unknown> => {
+    const shown: THREE.Object3D[] = [];
+    for (const root of [scene, viewmodelScene]) {
+      root.traverse((o) => {
+        if (!o.visible && !(o instanceof THREE.Light)) {
+          o.visible = true;
+          shown.push(o);
+        }
+      });
+    }
+    // 화면이 아니라 후처리 렌더 타깃에 그리므로 같은 타깃을 걸고 컴파일한다 (타깃에 따라 톤매핑·색공간 셰이더 키가 다르다)
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(post.sceneRenderTarget);
+    const done = Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(viewmodelScene, viewmodelCamera)]);
+    renderer.setRenderTarget(prevTarget);
+    for (const o of shown) o.visible = false;
+    return done;
+  };
+  await warmUpHiddenEffects();
+  // 셰이더 키에는 조명·환경맵이 들어가므로, 첫 출격(외부 조명·화산 환경맵) 때 한 번 더 예열해 첫 타격 멈춤을 없앤다
+  let sortieWarmed = false;
   hideBootStatus();
 
   // ── 고정 틱 루프 ──
@@ -673,7 +697,8 @@ async function boot(): Promise<void> {
         anchor.node.updateWorldMatrix(true, false);
         anchor.node.getWorldPosition(camera.position);
         anchor.node.getWorldQuaternion(camera.quaternion);
-        targetFov = anchor.fovDeg;
+        // 해머 동적 FOV 줌 펀치: 들기 +2° → 내리꽂기 −6°(막타 −9°) → 탄성 복귀
+        targetFov = drone.isActive ? droneConfig.camera.fovDeg + drone.cameraRig.fovOffsetDeg : anchor.fovDeg;
       }
     }
     if (camera.fov !== targetFov) {
@@ -683,7 +708,9 @@ async function boot(): Promise<void> {
     camera.updateMatrixWorld();
     viewmodelCamera.quaternion.copy(camera.quaternion);
     const humanView = (human?.isActive ?? false) || (exosuit?.isActive ?? false);
-    const viewmodelFov = humanView && hangarConfig ? hangarConfig.humanRig.camera.fovDeg : droneConfig.camera.viewmodelFovDeg;
+    // 뷰모델(해머) 카메라도 같은 펀치를 0.6배로 따라 조여 손에 쥔 무게감을 준다
+    const droneFovPunch = drone.isActive && !override?.active ? drone.cameraRig.fovOffsetDeg * 0.6 : 0;
+    const viewmodelFov = humanView && hangarConfig ? hangarConfig.humanRig.camera.fovDeg : droneConfig.camera.viewmodelFovDeg + droneFovPunch;
     if (viewmodelCamera.fov !== viewmodelFov) {
       viewmodelCamera.fov = viewmodelFov;
       viewmodelCamera.updateProjectionMatrix();
@@ -719,6 +746,10 @@ async function boot(): Promise<void> {
     // 출격 중에는 화산 하늘 환경맵, 벙커 안에서는 실내 환경맵 (같은 PMREM 규격이라 셰이더 재컴파일 없음)
     const wantEnv = drone.isActive || !roomEnvironment ? volcanicEnvironment : roomEnvironment;
     if (scene.environment !== wantEnv) scene.environment = wantEnv;
+    if (!sortieWarmed && drone.isActive) {
+      sortieWarmed = true;
+      void warmUpHiddenEffects();
+    }
     drone.localHorizontalVelocity(localVelocity);
     viewmodel.update(simDt, {
       yawRate: drone.cameraRig.yawRate,

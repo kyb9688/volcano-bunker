@@ -237,6 +237,12 @@ export function isWithinInputBuffer(recoveryRemainingSec: number, bufferSec: num
 export const HammerEasing = {
   easeOutCubic: (t: number) => 1 - Math.pow(1 - clamp01(t), 3),
   easeInExpo: (t: number) => (t <= 0 ? 0 : Math.pow(2, 10 * clamp01(t) - 10)),
+  /** 내리꽂기 t³: 처음엔 느리게, 끝에서 가장 빠르게. */
+  easeInCubic: (t: number) => Math.pow(clamp01(t), 3),
+  easeInOutCubic: (t: number) => {
+    const x = clamp01(t);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  },
   easeOutBack: (t: number, overshoot = 1.70158) => {
     const x = clamp01(t) - 1;
     return 1 + (overshoot + 1) * x * x * x + overshoot * x * x;

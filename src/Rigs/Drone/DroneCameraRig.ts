@@ -62,9 +62,16 @@ export class DroneCameraRig {
   private shakePhase = 0;
   private shakePitch = 0;
   private shakeYaw = 0;
-  private fovPunchPeak = 0;
-  private fovPunchDuration = 0;
-  private fovPunchAge = Number.POSITIVE_INFINITY;
+  /** 동적 FOV 오프셋(도): 감쇠 스프링 (음수 = 조임). 각진동수 punchRecoveryLambda, 감쇠비 fovSpringDampingRatio. */
+  private fovSpring = 0;
+  private fovSpringVel = 0;
+  /** 들기 동안 살짝 넓어지는 FOV (easeOut으로 목표까지). */
+  private fovWiden = 0;
+  private fovWidenTarget = 0;
+  /** FOV 스프링 감쇠비 (채굴 설정 impactJuice.fovSpringDampingRatio로 바꿀 수 있다). */
+  fovSpringDampingRatio = 0.5;
+  /** 펀치가 들어온 그 프레임은 스프링을 돌리지 않는다 (조인 최대치가 화면에 한 프레임은 그대로 그려지도록). */
+  private fovPunchFresh = false;
   private juiceCount = 0;
   /** 수정사항 #2: 백스윙 카메라 들림 (힘 모으기). */
   private liftPeak = 0;
@@ -199,10 +206,28 @@ export class DroneCameraRig {
     this.unsubscribe();
   }
 
-  /** 타격 순간 카메라를 시선 반대로 살짝 밀고 위로 든다 (Roll은 건드리지 않음). */
-  applyImpactPunch(backMeters: number, pitchUpRad: number): void {
+  /**
+   * 타격 순간 카메라를 시선 반대로 살짝 밀고 위로 든다 (Roll은 건드리지 않음).
+   * fovPunchDeg > 0이면 FOV를 그만큼 순간 조였다가 (−6° 일반 / −9° 파괴 막타) punchRecoveryLambda 스프링으로 탄성 복귀한다.
+   * 들기 동안 넓어졌던 FOV는 이 순간 조임으로 넘어간다.
+   */
+  applyImpactPunch(backMeters: number, pitchUpRad: number, fovPunchDeg = 0): void {
     this.punchBack = Math.max(this.punchBack, backMeters);
     this.punchPitch = Math.max(this.punchPitch, pitchUpRad);
+    if (fovPunchDeg > 0) {
+      // 들기에서 넓어졌던 FOV(+2°)를 놓고 기본 FOV 기준 −fovPunchDeg로 순간 조인다 (+2° → −6°)
+      this.fovSpring = -fovPunchDeg;
+      this.fovSpringVel = 0;
+      this.fovPunchFresh = true;
+      this.fovWiden = 0;
+      this.fovWidenTarget = 0;
+      this.liftAge = Number.POSITIVE_INFINITY;
+    }
+  }
+
+  /** 동적 FOV 오프셋(도) = 들기 넓힘 + 타격 조임 스프링. 렌더 루프가 기본 FOV에 더한다. */
+  get fovOffsetDeg(): number {
+    return this.fovWiden + this.fovSpring;
   }
 
   get impactPunch(): { backMeters: number; pitchRad: number } {
@@ -227,33 +252,28 @@ export class DroneCameraRig {
       this.shakeAmp = j.shakeAmpRad;
       this.shakeHz = j.shakeHz;
     }
-    if (j.fovPunchDeg > 0) {
-      this.fovPunchPeak = j.fovPunchDeg;
-      this.fovPunchDuration = j.fovPunchSec;
-      this.fovPunchAge = 0;
-    }
+    // FOV 조임은 applyImpactPunch(…, fovPunchDeg)가 맡는다 (옛 파괴 넓힘 펀치는 쓰지 않는다)
+    if (j.fovPunchDeg > 0) this.applyImpactPunch(0, -Infinity, j.fovPunchDeg);
   }
 
   /**
    * 수정사항 #2: 백스윙 동안 카메라를 pitchRad만큼 easeOutCubic으로 따라 올린다 (+1.2°).
    * 타격 주스(applyHammerJuice)가 들어오면 즉시 놓는다. 허공 스윙이면 끝난 뒤 부드럽게 내려온다.
    */
-  applyWindupLift(pitchRad: number, durationSec: number): void {
+  applyWindupLift(pitchRad: number, durationSec: number, fovWidenDeg = 0): void {
     this.liftPeak = pitchRad;
     this.liftDuration = Math.max(1e-3, durationSec);
     this.liftAge = 0;
+    this.fovWidenTarget = fovWidenDeg;
   }
 
   get windupLiftRad(): number {
     return this.liftPitch;
   }
 
-  /** FOV 펀치 오프셋(도): 앞 30%에서 빠르게 벌어졌다가 나머지 동안 부드럽게 원래대로. */
+  /** 옛 이름 (호환): fovOffsetDeg와 같다. */
   get fovPunchOffsetDeg(): number {
-    if (this.fovPunchAge >= this.fovPunchDuration) return 0;
-    const t = this.fovPunchAge / Math.max(1e-6, this.fovPunchDuration);
-    const env = t < 0.3 ? 1 - Math.pow(1 - t / 0.3, 3) : 0.5 + 0.5 * Math.cos(((t - 0.3) / 0.7) * Math.PI);
-    return this.fovPunchPeak * env;
+    return this.fovOffsetDeg;
   }
 
   /** 검증·디버그: 해머 주스 상태. */
@@ -262,15 +282,35 @@ export class DroneCameraRig {
   }
 
   private updateHammerJuice(dt: number): void {
-    if (this.fovPunchAge < this.fovPunchDuration) this.fovPunchAge += dt;
+    // FOV 조임 스프링: x'' = −ω²x − 2ζωx' (ω = punchRecoveryLambda). 히트스톱(dt 0) 동안은 조인 채 멈춘다
+    if (this.fovPunchFresh) {
+      if (dt > 0) this.fovPunchFresh = false;
+    } else if (this.fovSpring !== 0 || this.fovSpringVel !== 0) {
+      const w = this.punchRecoveryLambda;
+      const z = this.fovSpringDampingRatio;
+      const sub = Math.max(1, Math.ceil(dt / (1 / 240)));
+      const h = dt / sub;
+      for (let s = 0; s < sub; s++) {
+        this.fovSpringVel += (-w * w * this.fovSpring - 2 * z * w * this.fovSpringVel) * h;
+        this.fovSpring += this.fovSpringVel * h;
+      }
+      if (Math.abs(this.fovSpring) < 1e-4 && Math.abs(this.fovSpringVel) < 1e-3) {
+        this.fovSpring = 0;
+        this.fovSpringVel = 0;
+      }
+    }
     if (Number.isFinite(this.liftAge)) {
       this.liftAge += dt;
       const t = Math.min(1, this.liftAge / this.liftDuration);
-      this.liftPitch = this.liftPeak * (1 - Math.pow(1 - t, 3));
+      const e = 1 - Math.pow(1 - t, 3);
+      this.liftPitch = this.liftPeak * e;
+      this.fovWiden = this.fovWidenTarget * e;
       // 타격 주스가 안 들어오면(허공) 백스윙 시간의 두 배쯤 뒤 서서히 놓는다
       if (this.liftAge > this.liftDuration * 2) this.liftAge = Number.POSITIVE_INFINITY;
     } else {
       this.liftPitch = dampScalar(this.liftPitch, 0, this.punchRecoveryLambda, dt);
+      this.fovWiden = dampScalar(this.fovWiden, 0, this.punchRecoveryLambda, dt);
+      if (Math.abs(this.fovWiden) < 1e-5) this.fovWiden = 0;
     }
     if (this.shakeRemaining > 0) {
       this.shakeRemaining = Math.max(0, this.shakeRemaining - dt);

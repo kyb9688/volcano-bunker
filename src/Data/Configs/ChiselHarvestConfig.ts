@@ -65,8 +65,27 @@ export interface ChiselHarvestConfig {
     readonly shatterShakeAmplitudeDeg: number;
     readonly shatterShakeHz: number;
     readonly punchRecoveryLambda: number;
-    readonly fovPunchDeg: number;
-    readonly fovPunchDurationSec: number;
+    /** 동적 FOV 줌 펀치: 일반 타격 −fovStrikePunchDeg, 파괴 막타 −fovShatterPunchDeg (조였다가 탄성 복귀). */
+    readonly fovStrikePunchDeg: number;
+    readonly fovShatterPunchDeg: number;
+    /** 해머를 들어 올리는 동안 FOV가 살짝 넓어지는 각도. */
+    readonly fovWindupWidenDeg: number;
+    /** FOV 스프링 감쇠비 (1 미만이면 살짝 되튐). 각진동수 = punchRecoveryLambda. */
+    readonly fovSpringDampingRatio: number;
+    /** 타격 카메라 펀치 뒤로 밀림 (m). 파괴 막타는 × shatterPunchScale. */
+    readonly impactPunchBackMeters: number;
+    /** 파괴 막타 카메라 펀치 배율 (≥ 1.5). */
+    readonly shatterPunchScale: number;
+    /** 바닥 임팩트 섬광 (가산 블렌딩 원판). */
+    readonly groundFlashDurationSec: number;
+    readonly groundFlashRadiusMeters: number;
+    /** 바닥 들썩임: 맞은 돌 순간 꺼짐 / 주변 돌(반경 안) 충격파 바운스. */
+    readonly tileBounceCenterMeters: number;
+    readonly tileBounceNeighborMeters: number;
+    readonly tileBounceNeighborRadiusMeters: number;
+    readonly tileBounceSpringHz: number;
+    readonly tileBounceDampingRatio: number;
+    readonly tileBounceWaveSpeedMps: number;
     readonly flashColor: string;
     readonly flashIntensity: number;
     readonly flashDurationSec: number;
@@ -96,6 +115,19 @@ export interface ChiselHarvestConfig {
     /** 스윙 트레일 리본 표시 시간·색. */
     readonly trailDurationSec: number;
     readonly trailColor: string;
+    /** 트레일 뒤쪽 가장자리 색 (앞 = 주황 trailColor, 뒤 = 하늘색). */
+    readonly trailColorBack: string;
+    /** 4단계 스윙 swingPitch (rad, 대기 자세 HAMMER_REST_PITCH 기준): 들기 +windupPitch, 내리꽂기 strikePitch (× swingPower). */
+    readonly windupPitchRad: number;
+    readonly strikePitchRad: number;
+    /** 들기 · 정점 멈칫(일반/막타) 시간 비율. 실제 시간은 도구 타임라인의 장전 시간 안에 이 비율로 나눈다. */
+    readonly windupRiseSec: number;
+    readonly apexHoldSec: number;
+    readonly apexHoldShatterSec: number;
+    /** 히트스톱 뒤 묵직하게 뽑혀 대기 자세로 돌아오는 시간 (재장전 시간 안으로 줄어든다). */
+    readonly pullOutSec: number;
+    /** 파괴 막타 swingPower (일반 1.0). */
+    readonly shatterSwingPower: number;
     /** 반동 바운스로 튕겨 오르는 높이. */
     readonly reboundLiftMeters: number;
   };
@@ -211,8 +243,20 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
       shatterShakeAmplitudeDeg: v.number(j.shatterShakeAmplitudeDeg, 'impactJuice.shatterShakeAmplitudeDeg', 0, 5),
       shatterShakeHz: v.positive(j.shatterShakeHz, 'impactJuice.shatterShakeHz'),
       punchRecoveryLambda: v.positive(j.punchRecoveryLambda, 'impactJuice.punchRecoveryLambda'),
-      fovPunchDeg: v.number(j.fovPunchDeg, 'impactJuice.fovPunchDeg', 0, 15),
-      fovPunchDurationSec: v.positive(j.fovPunchDurationSec, 'impactJuice.fovPunchDurationSec'),
+      fovStrikePunchDeg: v.number(j.fovStrikePunchDeg, 'impactJuice.fovStrikePunchDeg', 0, 20),
+      fovShatterPunchDeg: v.number(j.fovShatterPunchDeg, 'impactJuice.fovShatterPunchDeg', 0, 20),
+      fovWindupWidenDeg: v.number(j.fovWindupWidenDeg, 'impactJuice.fovWindupWidenDeg', 0, 10),
+      fovSpringDampingRatio: v.number(j.fovSpringDampingRatio, 'impactJuice.fovSpringDampingRatio', 0.1, 2),
+      impactPunchBackMeters: v.number(j.impactPunchBackMeters, 'impactJuice.impactPunchBackMeters', 0, 0.2),
+      shatterPunchScale: v.number(j.shatterPunchScale, 'impactJuice.shatterPunchScale', 1, 4),
+      groundFlashDurationSec: v.positive(j.groundFlashDurationSec, 'impactJuice.groundFlashDurationSec'),
+      groundFlashRadiusMeters: v.positive(j.groundFlashRadiusMeters, 'impactJuice.groundFlashRadiusMeters'),
+      tileBounceCenterMeters: v.number(j.tileBounceCenterMeters, 'impactJuice.tileBounceCenterMeters', -0.2, 0),
+      tileBounceNeighborMeters: v.number(j.tileBounceNeighborMeters, 'impactJuice.tileBounceNeighborMeters', 0, 0.2),
+      tileBounceNeighborRadiusMeters: v.number(j.tileBounceNeighborRadiusMeters, 'impactJuice.tileBounceNeighborRadiusMeters', 0, 4),
+      tileBounceSpringHz: v.positive(j.tileBounceSpringHz, 'impactJuice.tileBounceSpringHz'),
+      tileBounceDampingRatio: v.number(j.tileBounceDampingRatio, 'impactJuice.tileBounceDampingRatio', 0.05, 1),
+      tileBounceWaveSpeedMps: v.positive(j.tileBounceWaveSpeedMps, 'impactJuice.tileBounceWaveSpeedMps'),
       flashColor: v.string(j.flashColor, 'impactJuice.flashColor'),
       flashIntensity: v.positive(j.flashIntensity, 'impactJuice.flashIntensity'),
       flashDurationSec: v.positive(j.flashDurationSec, 'impactJuice.flashDurationSec'),
@@ -234,6 +278,14 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
       strikeReachMeters: vec3(w.strikeReachMeters, 'hammerSwing.strikeReachMeters'),
       trailDurationSec: v.positive(w.trailDurationSec, 'hammerSwing.trailDurationSec'),
       trailColor: v.string(w.trailColor, 'hammerSwing.trailColor'),
+      trailColorBack: v.string(w.trailColorBack, 'hammerSwing.trailColorBack'),
+      windupPitchRad: v.number(w.windupPitchRad, 'hammerSwing.windupPitchRad', 0, 2),
+      strikePitchRad: v.number(w.strikePitchRad, 'hammerSwing.strikePitchRad', -2, 0),
+      windupRiseSec: v.positive(w.windupRiseSec, 'hammerSwing.windupRiseSec'),
+      apexHoldSec: v.number(w.apexHoldSec, 'hammerSwing.apexHoldSec', 0, 0.5),
+      apexHoldShatterSec: v.number(w.apexHoldShatterSec, 'hammerSwing.apexHoldShatterSec', 0, 0.5),
+      pullOutSec: v.positive(w.pullOutSec, 'hammerSwing.pullOutSec'),
+      shatterSwingPower: v.number(w.shatterSwingPower, 'hammerSwing.shatterSwingPower', 1, 3),
       reboundLiftMeters: v.number(w.reboundLiftMeters, 'hammerSwing.reboundLiftMeters', 0, 0.3),
     },
     shatterPhysics: {
@@ -291,6 +343,10 @@ export function parseChiselHarvestConfig(raw: unknown): ChiselHarvestConfig {
   if (ij.shatterPitchDeg > ij.strikePitchDeg) v.issues.push('impactJuice: 파괴 펀치가 일반 타격 펀치보다 강해야 합니다');
   if (config.impactFeel.chipCountMin > config.impactFeel.chipCountMax) v.issues.push('impactFeel: chipCountMin ≤ chipCountMax여야 합니다');
   if (!/^#[0-9A-Fa-f]{6}$/.test(config.hammerSwing.trailColor)) v.issues.push('hammerSwing.trailColor: #RRGGBB 형식이어야 합니다');
+  if (!/^#[0-9A-Fa-f]{6}$/.test(config.hammerSwing.trailColorBack)) v.issues.push('hammerSwing.trailColorBack: #RRGGBB 형식이어야 합니다');
+  if (config.impactJuice.fovShatterPunchDeg < config.impactJuice.fovStrikePunchDeg * 1.5 - 1e-9) v.issues.push('impactJuice.fovShatterPunchDeg: 막타 FOV 펀치는 일반의 1.5배 이상이어야 합니다');
+  if (config.impactJuice.shatterPunchScale < 1.5) v.issues.push('impactJuice.shatterPunchScale: 1.5 이상이어야 합니다');
+  if (config.hammerTimeline.hitstopShatterSec < config.hammerTimeline.hitstopCrackSec * 1.5 - 1e-9) v.issues.push('hammerTimeline.hitstopShatterSec: 막타 히트스톱은 일반의 1.5배 이상이어야 합니다');
   const sp = config.shatterPhysics;
   if (sp.shardsPerNodeMin > sp.shardsPerNodeMax) v.issues.push('shatterPhysics: shardsPerNodeMin ≤ shardsPerNodeMax여야 합니다');
   if (sp.shardsPerNodeMax > sp.shardPoolSize) v.issues.push('shatterPhysics: 노드당 최대 파편 수가 풀 크기보다 큽니다');

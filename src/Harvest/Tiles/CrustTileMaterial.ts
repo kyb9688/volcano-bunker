@@ -116,13 +116,10 @@ export function createCrustTileMaterial(textures: CrustCellTextures): { material
           vec4 iB = texelFetch(uInfoB, tc, 0);
           vec4 st = texelFetch(uState, tc, 0);
           vec4 ht = texelFetch(uHit, tc, 0);
-          vec2 local = position.xz - iA.xy;
           // 눌림: 흙 바닥(y = iA.z) 기준으로 그 돌만 납작해진다
           transformed.y -= max(0.0, transformed.y - iA.z) * (1.0 - st.w);
-          // 3타 들썩임: 돌 전체가 불규칙하게 기울며 들린다
-          float ca = iB.w * 6.2831853;
-          vec2 tilt = vec2(cos(ca * 1.7 + 1.0), sin(ca * 1.7 + 1.0));
-          transformed.y += ht.z * (0.012 + 0.014 * dot(local, tilt) / max(iA.w, 0.1)) * step(iA.z, transformed.y);
+          // 해머 들썩임 (hit.z, m): 맞은 돌은 푹 꺼졌다 복귀, 주변 돌은 충격파로 살짝 들렸다 가라앉는다 (돌 전체 이동)
+          transformed.y += ht.z;
           if (ht.w < 0.5) transformed = vec3(iA.x, iA.z - 60.0, iA.y);
           vLocal = transformed.xz - iA.xy;
           vHeight = aLocal.y;

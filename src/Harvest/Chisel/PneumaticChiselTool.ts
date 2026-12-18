@@ -36,8 +36,11 @@ export interface ChiselArmAnimator {
   setChiselTier(tier: ChiselTier): void;
   /** 타격 판정 순간 (Phase B 끝). */
   triggerStrikeRecoil(arm: ChiselArm, isShatterHit: boolean): void;
-  /** Phase A 시작: 피스톤을 뒤로 장전 (easeOutCubic) → Phase B 폭발 스매시 (easeInExpo). */
-  beginHammerSwing?(arm: ChiselArm, windupSec: number, strikeSec: number): void;
+  /**
+   * Phase A 시작: ① 들기(easeOut) → ② 정점 멈칫 → ③ 내리꽂기(t³). isShatterHit = 이번 타격이 파괴 막타일 것으로 예상될 때
+   * (더 높이 들고 정점에서 더 오래 멈칫). 실제 결과는 triggerStrikeRecoil이 확정한다.
+   */
+  beginHammerSwing?(arm: ChiselArm, windupSec: number, strikeSec: number, isShatterHit?: boolean): void;
   /** Phase D 시작: 반동(easeOutBack) → 증기 분출 → 피스톤 재장전. */
   beginHammerRecovery?(arm: ChiselArm, recoverySec: number, outcome: HammerOutcome): void;
 }
@@ -55,10 +58,11 @@ export interface HammerJuice {
 
 /** 카메라 펀치 반동을 받는 쪽 (DroneCameraRig). */
 export interface ImpactPunchReceiver {
-  applyImpactPunch(backMeters: number, pitchUpRad: number): void;
+  /** 뒤로 밀림·위로 들림 + fovPunchDeg만큼 FOV 순간 조임 (탄성 복귀). */
+  applyImpactPunch(backMeters: number, pitchUpRad: number, fovPunchDeg?: number): void;
   applyHammerJuice?(juice: HammerJuice): void;
-  /** 수정사항 #2: 백스윙 동안 카메라를 pitchRad만큼 따라 올렸다가 타격 펀치로 넘긴다. */
-  applyWindupLift?(pitchRad: number, durationSec: number): void;
+  /** 수정사항 #2: 백스윙 동안 카메라를 pitchRad만큼 따라 올렸다가 타격 펀치로 넘긴다. fovWidenDeg = 들기 동안 FOV 넓힘. */
+  applyWindupLift?(pitchRad: number, durationSec: number, fovWidenDeg?: number): void;
 }
 
 export interface ChiselAudioSink {
@@ -326,10 +330,10 @@ export class PneumaticChiselTool implements IHarvestTool {
     this.phase = 'windup';
     this.phaseTime = elapsed;
     this.phaseDuration = tl.impactDelaySec;
-    this.d.arms?.beginHammerSwing?.(arm, tl.windupSec, tl.strikeSec);
+    this.d.arms?.beginHammerSwing?.(arm, tl.windupSec, tl.strikeSec, this.predictShatter());
     this.d.audio?.playHammerWindup?.();
-    // 백스윙 동안 카메라가 아주 조금 따라 올라가며 힘을 모은다
-    this.d.punch?.applyWindupLift?.(THREE.MathUtils.degToRad(this.cfg.impactJuice.windupCameraPitchDeg), tl.windupSec);
+    // 백스윙 동안 카메라가 아주 조금 따라 올라가며 힘을 모은다 (FOV도 살짝 넓어졌다가 타격 순간 조여진다)
+    this.d.punch?.applyWindupLift?.(THREE.MathUtils.degToRad(this.cfg.impactJuice.windupCameraPitchDeg), tl.windupSec, this.cfg.impactJuice.fovWindupWidenDeg);
     this.onSwingStarted.emit({ arm, timestampSec: this.timeSec, timeline: tl });
     // 아주 높은 레벨에서 넘어온 시간이 판정 시점을 넘으면 바로 판정
     if (this.phaseTime >= this.phaseDuration - 1e-9) {
@@ -337,6 +341,12 @@ export class PneumaticChiselTool implements IHarvestTool {
       this.impact();
       this.phaseTime = leftover;
     }
+  }
+
+  /** 지금 조준한 대상이 이번 한 방에 부서질지 (뷰모델이 막타 스윙을 미리 크게 하도록). 판정은 impact()가 다시 한다. */
+  private predictShatter(): boolean {
+    const node = this.target?.node;
+    return !!node && !node.isShattered && node.requiredToolTier <= this.tier && node.currentDurability <= this.damage + 1e-9;
   }
 
   /** Phase B 끝 = 타격 판정 → Phase C 히트스톱 → Phase D 재장전 시작. */
@@ -397,6 +407,10 @@ export class PneumaticChiselTool implements IHarvestTool {
     const pitch = kind === 'shatter' ? j.shatterPitchDeg : kind === 'blocked' ? j.strikePitchDeg * 0.6 : j.strikePitchDeg;
     const roll = j.strikeRollDeg * this.rollSign * (kind === 'shatter' ? 1.3 : 1);
     const receiver = this.d.punch;
+    // 카메라 펀치: 파괴 막타는 뒤로 밀림 × shatterPunchScale(≥1.5), FOV 조임 −9° (일반 −6°, 1.5배)
+    const back = j.impactPunchBackMeters * (kind === 'shatter' ? j.shatterPunchScale : kind === 'blocked' ? 0.6 : 1);
+    const fov = kind === 'shatter' ? j.fovShatterPunchDeg : kind === 'blocked' ? j.fovStrikePunchDeg * 0.4 : j.fovStrikePunchDeg;
+    receiver?.applyImpactPunch(back, 0, fov);
     if (receiver?.applyHammerJuice) {
       receiver.applyHammerJuice({
         pitchRad: deg(pitch),
@@ -404,11 +418,11 @@ export class PneumaticChiselTool implements IHarvestTool {
         shakeSec: kind === 'shatter' ? j.shatterShakeDurationSec : 0,
         shakeAmpRad: deg(j.shatterShakeAmplitudeDeg),
         shakeHz: j.shatterShakeHz,
-        fovPunchDeg: kind === 'shatter' ? j.fovPunchDeg : 0,
-        fovPunchSec: j.fovPunchDurationSec,
+        fovPunchDeg: 0,
+        fovPunchSec: 0,
       });
     } else {
-      receiver?.applyImpactPunch(0.012, deg(-pitch) * 0.3);
+      receiver?.applyImpactPunch(back, deg(-pitch) * 0.3);
     }
   }
 

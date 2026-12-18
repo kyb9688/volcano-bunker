@@ -52,10 +52,20 @@ export interface ViewmodelState {
   /** 수정사항 #2: 오른팔 현재 자세. */
   readonly rightPose: ArmPose;
   readonly trailVisible: boolean;
+  /** 4단계 스윙: 오른팔 어깨 swingPitch (rad), swingPower (일반 1.0 / 막타 1.35), 대기 기준 pitch. */
+  readonly rightSwingPitch: number;
+  readonly rightSwingPower: number;
+  readonly restPitch: number;
+  /** 오른팔 칼라 배기 증기: 헤드 로컬 −X(왼쪽)·+X(오른쪽)으로 살아 있는 입자 수. */
+  readonly steamJets: { readonly left: number; readonly right: number };
 }
 
 /** 대기: 화면 우측 하단에서 전완이 비스듬히 올라와 해머 헤드가 3/4 측면으로 보인다. 왼팔은 x·yaw·roll 대칭. */
 const IDLE_POSE: ArmPose = { px: 0.46, py: -0.3, pz: -0.55, yaw: 1.0, pitch: 0.6, roll: -0.6, wrist: -0.45 };
+/** 4단계 스윙 swingPitch의 기준 = 대기 자세 어깨 pitch (rad). */
+const HAMMER_REST_PITCH = (): number => IDLE_POSE.pitch;
+/** 히트스톱 뒤 뽑기 구간 앞부분: 바닥에 박힌 채 버티는 비율. */
+const PULL_OUT_STUCK_SHARE = 0.14;
 /** 수납: 화면 밖 아래로 접는다. */
 const STOWED_POSE: Readonly<ArmPose> = { px: 0.52, py: -0.78, pz: -0.4, yaw: 0.8, pitch: -0.5, roll: -0.6, wrist: 0 };
 /** 전완 길이: 피벗에서 −Z로 뻗고, 끝의 손목 관절에 T자 해머 헤드가 가로(로컬 Y축)로 붙는다. */
@@ -64,7 +74,7 @@ const FOREARM_LENGTH = 0.38;
 const PISTON_RETRACT = -0.03;
 const PISTON_EXTEND = 0.06;
 const HEAT_COIL_INTENSITY = 3.4;
-const STEAM_PER_ARM = 26;
+const STEAM_PER_ARM = 32;
 const TRAIL_SAMPLES = 14;
 const HEAD_HALF = 0.1;
 
@@ -97,6 +107,14 @@ interface ArmRig {
   outcome: HammerSwingOutcome;
   /** −1 백스윙 ~ 0 대기 ~ +1 내려찍음 */
   swing: number;
+  /** 스윙 세기: 일반 1.0, 파괴 막타 1.35 (들기 높이·내리꽂기 각도·반동에 곱한다). */
+  swingPower: number;
+  /** 어깨 pitch (rad): HAMMER_REST_PITCH → +windup(정점) → +strike(바닥). */
+  swingPitch: number;
+  /** 장전 시간 중 들기가 차지하는 비율 (나머지 = 정점 멈칫). */
+  riseShare: number;
+  /** 정점 자세 (멈칫 동안 그대로, 내리꽂기 출발점). */
+  readonly apexPose: ArmPose;
   readonly pose: ArmPose;
   /** 반동 시작 자세. */
   readonly impactPose: ArmPose;
@@ -144,7 +162,7 @@ export class DroneViewmodel {
   constructor(config: DroneRigConfig) {
     this.cfg = config.viewmodel;
     this.root.name = 'IntegratedHammerArm';
-    this.materials = createMaterials(this.swingCfg.trailColor);
+    this.materials = createMaterials(this.swingCfg.trailColor, this.swingCfg.trailColorBack);
     const sw = this.swingCfg;
     const deg = THREE.MathUtils.degToRad;
     // 백스윙: 우측 상단(+X, +Y, +Z)으로 높게 치켜들고 손목을 뒤로 젖힌다
@@ -212,23 +230,43 @@ export class DroneViewmodel {
     if (!hot) this.coilHeat = 0;
   }
 
-  /** Phase 1 시작 (도구가 부른다). */
-  beginHammerSwing(side: ArmSide, windupSec: number, strikeSec: number): void {
+  /**
+   * ①②③ 시작 (도구가 부른다). 장전 시간(windupSec) 안을 ① 들기 : ② 정점 멈칫 = windupRiseSec : apexHoldSec로 나누고
+   * (막타 예상이면 멈칫 apexHoldShatterSec·더 높이), ③ 내리꽂기는 strikeSec 동안 t³으로 꽂는다.
+   */
+  beginHammerSwing(side: ArmSide, windupSec: number, strikeSec: number, isShatterHit = false): void {
     const arm = this.arms[side];
+    const sw = this.swingCfg;
     arm.phase = 'windup';
     arm.phaseTime = 0;
     arm.windupSec = windupSec;
     arm.strikeSec = strikeSec;
+    arm.swingPower = isShatterHit ? sw.shatterSwingPower : 1;
+    const hold = isShatterHit ? sw.apexHoldShatterSec : sw.apexHoldSec;
+    arm.riseShare = sw.windupRiseSec / (sw.windupRiseSec + hold);
     arm.trailCount = 0;
     arm.trailFade = 0;
   }
 
-  /** 타격 판정 순간: 헤드가 바위에 박힌 채 몸체만 짧게 튄다. 파괴면 더 크게. */
+  /** 스윙 정점 어깨 pitch = HAMMER_REST_PITCH + windupPitch × power. */
+  private apexPitch(power: number): number {
+    return HAMMER_REST_PITCH() + this.swingCfg.windupPitchRad * power;
+  }
+
+  /** 바닥에 꽂힌 어깨 pitch = HAMMER_REST_PITCH + strikePitch × power. */
+  private strikePitch(power: number): number {
+    return HAMMER_REST_PITCH() + this.swingCfg.strikePitchRad * power;
+  }
+
+  /** 타격 판정 순간: 헤드가 바위에 박힌 채 몸체만 짧게 튄다. 파괴 막타면 swingPower 1.35로 더 깊이·크게. */
   triggerStrikeRecoil(side: ArmSide, isShatterHit: boolean): void {
     const arm = this.arms[side];
     if (arm.deployTarget < 0.5) return; // 수납된 팔은 타격하지 않는다
+    arm.swingPower = isShatterHit ? this.swingCfg.shatterSwingPower : 1;
     arm.swing = 1;
     copyPose(arm.pose, this.strikePose);
+    arm.swingPitch = this.strikePitch(arm.swingPower);
+    arm.pose.pitch = arm.swingPitch;
     arm.pistonExt = PISTON_EXTEND;
     arm.phase = 'impact';
     arm.kick = this.cfg.kickbackDistance * (isShatterHit ? this.cfg.shatterRecoilScale : 1);
@@ -310,7 +348,23 @@ export class DroneViewmodel {
       reloadClacks: this.reloadClacks,
       rightPose: { ...this.arms.right.pose },
       trailVisible: this.arms.right.trail.visible,
+      rightSwingPitch: this.arms.right.swingPitch,
+      rightSwingPower: this.arms.right.swingPower,
+      restPitch: HAMMER_REST_PITCH(),
+      steamJets: this.steamJetCounts(this.arms.right),
     };
+  }
+
+  private steamJetCounts(arm: ArmRig): { left: number; right: number } {
+    const pos = arm.steam.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let left = 0;
+    let right = 0;
+    for (let i = 0; i < STEAM_PER_ARM; i++) {
+      if (arm.steamLife[i] <= 0) continue;
+      if (pos.getX(i) < 0) left++;
+      else right++;
+    }
+    return { left, right };
   }
 
   /** 팔 위치를 디버그·검증에서 읽기 위한 접근자. */
@@ -332,21 +386,37 @@ export class DroneViewmodel {
     arm.phaseTime += dt;
     if (arm.phase === 'windup') {
       const t = arm.phaseTime / Math.max(1e-4, arm.windupSec);
-      // 1: 과감한 백스윙 — 우측 상단으로 치켜들며 손목을 젖힌다 (easeOutCubic)
-      const e = HammerEasing.easeOutCubic(t);
+      const p = arm.swingPower;
+      const rise = Math.min(1, t / Math.max(1e-4, arm.riseShare));
+      // ① Wind-up: 우측 상단으로 치켜들며 손목을 젖힌다. swingPitch REST → REST + 0.55·power (easeOutCubic)
+      const e = HammerEasing.easeOutCubic(rise);
       arm.swing = -e;
       lerpPose(arm.pose, IDLE_POSE, this.windupPose, e);
+      // 막타는 더 높이: 들어 올리는 오프셋도 power만큼
+      arm.pose.py += (p - 1) * 0.06 * e;
+      arm.pose.wrist += (p - 1) * 0.35 * e;
+      arm.swingPitch = HAMMER_REST_PITCH() + (this.apexPitch(p) - HAMMER_REST_PITCH()) * e;
+      arm.pose.pitch = arm.swingPitch;
       arm.pistonExt = PISTON_RETRACT * e;
+      if (rise >= 1) {
+        // ② Apex Hold: 정점에서 뜸 — 아주 미세하게 더 젖혀지며 힘을 모은다
+        const hold = (t - arm.riseShare) / Math.max(1e-4, 1 - arm.riseShare);
+        arm.pose.pitch += 0.025 * p * Math.sin(Math.min(1, hold) * Math.PI * 0.5);
+        arm.swing = -1;
+      }
+      copyPose(arm.apexPose, arm.pose);
       if (t >= 1) {
         arm.phase = 'strike';
         arm.phaseTime -= arm.windupSec;
       }
     }
     if (arm.phase === 'strike') {
-      // 2: 번개 같은 대각선 내려찍기 (easeInExpo). 판정 순간 도구가 triggerStrikeRecoil로 타격 자세에 고정한다
-      const e = HammerEasing.easeInExpo(Math.min(1, arm.phaseTime / Math.max(1e-4, arm.strikeSec)));
+      // ③ Fast Arc Downswing: t³으로 바닥까지 강하게. swingPitch 정점 → REST − 0.88·power. 판정 순간 도구가 triggerStrikeRecoil로 고정한다
+      const e = HammerEasing.easeInCubic(Math.min(1, arm.phaseTime / Math.max(1e-4, arm.strikeSec)));
       arm.swing = -1 + 2 * e;
-      lerpPose(arm.pose, this.windupPose, this.strikePose, e);
+      lerpPose(arm.pose, arm.apexPose, this.strikePose, e);
+      arm.swingPitch = arm.apexPose.pitch + (this.strikePitch(arm.swingPower) - arm.apexPose.pitch) * e;
+      arm.pose.pitch = arm.swingPitch;
       arm.pistonExt = PISTON_RETRACT + (PISTON_EXTEND - PISTON_RETRACT) * e;
       this.applyArmPose(arm);
       this.sampleTrail(arm);
@@ -354,16 +424,21 @@ export class DroneViewmodel {
     if (arm.phase === 'recovery') {
       const tl = this.timeline;
       const r = arm.phaseTime / arm.recoverySec;
-      // 4-1: 암석 반발력으로 살짝 튕겨 오른다 / 4-2: 유압이 대기 자세로 탄성 있게 끌어당긴다 (easeOutBack)
-      const share = tl.reboundShare;
-      const rebound = Math.min(1, r / share);
-      const lift = Math.sin(rebound * Math.PI) * this.swingCfg.reboundLiftMeters;
-      const back = r <= share ? 0 : HammerEasing.easeOutBack(Math.min(1, (r - share) / (1 - share)), 1.9);
-      const k = r <= share ? HammerEasing.easeOutCubic(rebound) * 0.2 : 0.2 + 0.8 * back;
+      // ④ Hitstop Lock + Heavy Pull-out: 히트스톱 동안은 시뮬레이션 dt가 0이라 바닥에 박힌 채 멈춰 있고,
+      //    이어서 pullOutSec(재장전보다 길면 재장전 안으로) 동안 잠깐 버티다가 묵직하게 뽑혀 대기 자세로 (easeInOut → easeOutBack)
+      const pullSec = Math.min(this.swingCfg.pullOutSec, arm.recoverySec);
+      const pr = Math.min(1, arm.phaseTime / Math.max(1e-4, pullSec));
+      const q = Math.max(0, (pr - PULL_OUT_STUCK_SHARE) / (1 - PULL_OUT_STUCK_SHARE));
+      const k = pr <= PULL_OUT_STUCK_SHARE ? 0 : HammerEasing.easeOutBack(HammerEasing.easeInOutCubic(q), 1.4 * arm.swingPower);
       lerpPose(arm.pose, arm.impactPose, IDLE_POSE, k);
-      arm.pose.py += lift;
+      // 박힌 채 버티는 동안 미세한 떨림, 뽑히는 순간 살짝 들림
+      const strain = pr <= PULL_OUT_STUCK_SHARE ? Math.sin(arm.phaseTime * 140) * 0.004 * arm.swingPower : 0;
+      const lift = Math.sin(Math.min(1, q * 1.6) * Math.PI) * this.swingCfg.reboundLiftMeters * arm.swingPower;
+      arm.pose.py += lift + strain;
       arm.pose.pitch += lift * 2.2;
+      arm.swingPitch = arm.pose.pitch;
       arm.swing = 1 - k;
+      const rebound = Math.min(1, r / tl.reboundShare);
       arm.pistonExt = PISTON_EXTEND * (1 - HammerEasing.easeOutCubic(rebound));
       if (!arm.steamDone && r >= tl.steamVentShare) {
         arm.steamDone = true;
@@ -378,7 +453,9 @@ export class DroneViewmodel {
         arm.phase = 'idle';
         arm.swing = 0;
         arm.pistonExt = 0;
+        arm.swingPower = 1;
         copyPose(arm.pose, IDLE_POSE);
+        arm.swingPitch = HAMMER_REST_PITCH();
       }
     }
   }
@@ -429,26 +506,31 @@ export class DroneViewmodel {
       for (let e = 0; e < 2; e++) {
         const v = i * 2 + e;
         pos.setXYZ(v, arm.trailPoints[j * 6 + e * 3], arm.trailPoints[j * 6 + e * 3 + 1], arm.trailPoints[j * 6 + e * 3 + 2]);
-        alpha.setX(v, along * along * fade * (e === 0 ? 1 : 0.55));
+        alpha.setX(v, along * along * fade * (e === 0 ? 1 : 0.8));
       }
     }
     pos.needsUpdate = true;
     alpha.needsUpdate = true;
   }
 
+  /**
+   * 타격 직후 고압 배기: 해머 목 주황 공압 칼라 양옆 노즐(헤드 로컬 ±X)에서 하얀 증기가 좌우로 '치익' 뿜어진다 (Tier 1~3 공통).
+   * 처음엔 빠르게 쏘아지고 공기 저항으로 금방 느려지며 퍼진다.
+   */
   private puffSteam(arm: ArmRig, scale: number): void {
     this.steamPuffs++;
     const pos = arm.steam.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < STEAM_PER_ARM; i++) {
       const vent = arm.vents[i % arm.vents.length];
-      pos.setXYZ(i, vent.x, vent.y, vent.z);
+      const side = Math.sign(vent.x) || 1;
       const u = fract(Math.sin((i + 1) * 91.7 + this.steamPuffs * 13.1) * 43758.5);
       const w = fract(u * 7.31 + 0.17);
-      // 헤드 로컬 +X(바깥 측면)로 분출
-      arm.steamVel[i * 3] = (0.22 + u * 0.3) * scale;
-      arm.steamVel[i * 3 + 1] = (w - 0.5) * 0.2 * scale;
-      arm.steamVel[i * 3 + 2] = (w - 0.5) * 0.16;
-      arm.steamLife[i] = 0.45 + u * 0.3;
+      const v2 = fract(w * 3.77 + 0.41);
+      pos.setXYZ(i, vent.x + side * u * 0.01, vent.y + (w - 0.5) * 0.01, vent.z + (v2 - 0.5) * 0.01);
+      arm.steamVel[i * 3] = side * (0.75 + u * 0.75) * scale;
+      arm.steamVel[i * 3 + 1] = (w - 0.35) * 0.32 * scale;
+      arm.steamVel[i * 3 + 2] = (v2 - 0.5) * 0.3;
+      arm.steamLife[i] = 0.32 + u * 0.3;
     }
     pos.needsUpdate = true;
   }
@@ -464,7 +546,7 @@ export class DroneViewmodel {
       }
       any = true;
       arm.steamLife[i] = Math.max(0, arm.steamLife[i] - dt);
-      const k = Math.exp(-3 * dt);
+      const k = Math.exp(-5.5 * dt);
       arm.steamVel[i * 3] *= k;
       arm.steamVel[i * 3 + 1] *= k;
       arm.steamVel[i * 3 + 2] *= k;
@@ -539,6 +621,17 @@ export class DroneViewmodel {
     neck.rotation.x = Math.PI / 2;
     neck.position.set(0, 0, -0.04);
     pistonGroup.add(neck);
+    // 해머 목 주황 공압 칼라 + 양옆 배기 노즐 (타격 직후 하얀 고압 증기가 좌우로 뿜어진다)
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.034, 12), m.collar);
+    collar.name = 'PneumaticCollar';
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 0, -0.05);
+    pistonGroup.add(collar);
+    for (const sx of [-1, 1]) {
+      const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.02), m.steelDark);
+      nozzle.position.set(sx * 0.05, 0, -0.05);
+      pistonGroup.add(nozzle);
+    }
 
     const head = new THREE.Group();
     head.name = 'HammerHead';
@@ -609,7 +702,8 @@ export class DroneViewmodel {
     head.add(coil, glow);
 
     // 증기 파티클 (헤드 자식: 스윙을 따라간다)
-    const vents = [new THREE.Vector3(ventX + 0.02, 0.0, 0), new THREE.Vector3(ventX + 0.02, 0.04, 0)];
+    // 증기는 헤드 자식이라 칼라 노즐 위치를 헤드 로컬로 (칼라는 피스톤 z −0.05, 헤드는 −0.09 → 헤드 로컬 z +0.04)
+    const vents = [new THREE.Vector3(0.058, 0, 0.04), new THREE.Vector3(-0.058, 0, 0.04)];
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(STEAM_PER_ARM * 3), 3));
     geometry.setAttribute('aLife', new THREE.BufferAttribute(new Float32Array(STEAM_PER_ARM), 1));
@@ -622,6 +716,10 @@ export class DroneViewmodel {
     const trailGeometry = new THREE.BufferGeometry();
     trailGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 2 * 3), 3));
     trailGeometry.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 2), 1));
+    // 앞 가장자리 0 (주황) ~ 뒤 가장자리 1 (하늘색)
+    const sides = new Float32Array(TRAIL_SAMPLES * 2);
+    for (let i = 0; i < TRAIL_SAMPLES; i++) sides[i * 2 + 1] = 1;
+    trailGeometry.setAttribute('aSide', new THREE.BufferAttribute(sides, 1));
     const idx: number[] = [];
     for (let i = 0; i < TRAIL_SAMPLES - 1; i++) {
       const a = i * 2;
@@ -662,6 +760,10 @@ export class DroneViewmodel {
       recoverySec: 1,
       outcome: 'whiff',
       swing: 0,
+      swingPower: 1,
+      swingPitch: IDLE_POSE.pitch,
+      riseShare: 0.76,
+      apexPose: { ...IDLE_POSE },
       pose: { ...IDLE_POSE },
       impactPose: { ...IDLE_POSE },
       pistonExt: 0,
@@ -694,7 +796,7 @@ function lerpPose(out: ArmPose, a: Readonly<ArmPose>, b: Readonly<ArmPose>, t: n
   out.wrist = a.wrist + (b.wrist - a.wrist) * t;
 }
 
-function createMaterials(trailColor: string) {
+function createMaterials(trailColor: string, trailColorBack: string) {
   const slate = VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min;
   const cyan = VolcanicPaletteTokens.RestorationCyan.hex.min;
   const heat = VolcanicPaletteTokens.HeatDangerOrange.hex.min;
@@ -710,6 +812,7 @@ function createMaterials(trailColor: string) {
     chrome: new THREE.MeshStandardMaterial({ color: '#D7DCE2', metalness: 1.0, roughness: 0.14, name: 'VM_Chrome' }),
     ventDark: new THREE.MeshStandardMaterial({ color: '#0E1013', metalness: 0.2, roughness: 0.9, name: 'VM_VentDark' }),
     rubber: new THREE.MeshStandardMaterial({ color: '#1C1F24', metalness: 0, roughness: 0.85, name: 'VM_Rubber' }),
+    collar: new THREE.MeshStandardMaterial({ color: '#E8611C', metalness: 0.35, roughness: 0.5, flatShading: true, name: 'VM_PneumaticCollar' }),
     yellow: new THREE.MeshStandardMaterial({ color: VolcanicPaletteTokens.IndustrialYellow.hex.min, metalness: 0.2, roughness: 0.55, flatShading: true, name: 'VM_IndustrialYellow' }),
     led: new THREE.MeshStandardMaterial({
       color: cyan,
@@ -727,20 +830,28 @@ function createMaterials(trailColor: string) {
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
-      uniforms: { uColor: { value: new THREE.Color(trailColor) } },
+      uniforms: { uColor: { value: new THREE.Color(trailColor) }, uColorBack: { value: new THREE.Color(trailColorBack) } },
       vertexShader: /* glsl */ `
         attribute float aAlpha;
+        attribute float aSide;
         varying float vAlpha;
+        varying float vSide;
         void main() {
           vAlpha = aAlpha;
+          vSide = aSide;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
+        uniform vec3 uColorBack;
         varying float vAlpha;
+        varying float vSide;
         void main() {
           if (vAlpha < 0.01) discard;
-          gl_FragColor = vec4(uColor * vAlpha * 0.9, vAlpha * 0.6);
+          // 앞(주황) → 뒤(하늘색) 반투명 리본, 가운데가 가장 밝게
+          vec3 col = mix(uColor, uColorBack, smoothstep(0.15, 0.85, vSide));
+          float core = 1.0 - 0.45 * abs(vSide - 0.5) * 2.0;
+          gl_FragColor = vec4(col * vAlpha * 0.85 * core, vAlpha * 0.55);
         }`,
     }),
     steam: new THREE.ShaderMaterial({

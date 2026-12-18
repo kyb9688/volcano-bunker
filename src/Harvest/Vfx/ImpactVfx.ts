@@ -130,6 +130,51 @@ interface GroundRing {
   active: boolean;
 }
 
+interface GroundFlash {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.ShaderMaterial;
+  age: number;
+  duration: number;
+  active: boolean;
+}
+
+/**
+ * 바닥 임팩트 섬광 (가산 블렌딩): 타격 순간 하얀-노란 중심이 번쩍이고, 얇은 금빛 테두리가 바깥으로 튀어 나가며 0.08s 만에 꺼진다.
+ */
+function createGroundFlashMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    name: 'ImpactGroundFlash',
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    uniforms: { uT: { value: 0 }, uPower: { value: 1 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform float uT;
+      uniform float uPower;
+      varying vec2 vUv;
+      void main() {
+        float r = length(vUv);
+        if (r > 1.0) discard;
+        float fade = (1.0 - uT) * (1.0 - uT);
+        float core = exp(-r * r * 14.0) * fade;
+        float front = mix(0.25, 1.0, 1.0 - pow(1.0 - uT, 2.0));
+        float rim = smoothstep(0.09, 0.0, abs(r - front)) * (1.0 - uT);
+        // 중심은 짧고 은은하게, 금빛 테두리가 주인공 (가산이라 과하면 하얗게 날아간다)
+        vec3 col = vec3(1.0, 0.86, 0.6) * core * 0.75 + vec3(1.0, 0.68, 0.22) * rim * 1.1;
+        gl_FragColor = vec4(col * uPower, 1.0);
+      }`,
+  });
+}
+
 /**
  * 지면 방사형 충격파 데칼: 밝은 충격 테두리가 바깥으로 퍼지고, 안쪽은 재 먼지 얼룩이 남았다가 사라진다.
  * uHeat가 클수록(깊은 균열·파괴) 테두리 안쪽이 주황으로 달아오른다.
@@ -191,6 +236,10 @@ export class ImpactVfx {
   private readonly rings: Ring[] = [];
   private readonly groundRings: GroundRing[] = [];
   private groundRingCount = 0;
+  private readonly groundFlashes: GroundFlash[] = [];
+  private groundFlashCount = 0;
+  private groundFlashRadius = 0.55;
+  private groundFlashDuration = 0.08;
   private chipCursor = 0;
   private readonly v = new THREE.Vector3();
   private readonly flash: THREE.PointLight;
@@ -244,10 +293,45 @@ export class ImpactVfx {
       this.root.add(mesh);
       this.groundRings.push({ mesh, material, age: 0, duration: 0.3, active: false });
     }
+    for (let i = 0; i < 6; i++) {
+      const material = createGroundFlashMaterial();
+      const mesh = new THREE.Mesh(decalGeometry, material);
+      mesh.name = 'ImpactGroundFlash';
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      this.root.add(mesh);
+      this.groundFlashes.push({ mesh, material, age: 0, duration: 0.08, active: false });
+    }
+  }
+
+  /** 바닥 임팩트 섬광 기본 반경·지속 (채굴 설정 impactJuice.groundFlash*). */
+  configureGroundFlash(radiusMeters: number, durationSec: number): void {
+    this.groundFlashRadius = radiusMeters;
+    this.groundFlashDuration = durationSec;
+  }
+
+  /** 바닥 임팩트 섬광: 가산 블렌딩 원판 (중심 번쩍 + 금빛 테두리), power가 클수록 넓고 밝게. */
+  groundFlash(point: Vec3Like, power = 1): void {
+    const f = this.groundFlashes.find((x) => !x.active) ?? this.groundFlashes.reduce((a, b) => (a.age / a.duration > b.age / b.duration ? a : b));
+    f.active = true;
+    f.age = 0;
+    f.duration = this.groundFlashDuration;
+    f.mesh.position.set(point.x, point.y + 0.008, point.z);
+    f.mesh.scale.setScalar(this.groundFlashRadius * (0.75 + 0.5 * power));
+    f.material.uniforms.uT.value = 0;
+    f.material.uniforms.uPower.value = power;
+    f.mesh.visible = true;
+    this.groundFlashCount++;
+  }
+
+  /** 검증용: 바닥 임팩트 섬광 (띄운 수, 지금 켜진 수). */
+  get groundFlashState(): { count: number; active: number; durationSec: number } {
+    return { count: this.groundFlashCount, active: this.groundFlashes.filter((f) => f.active).length, durationSec: this.groundFlashDuration };
   }
 
   /** 균열 타격: 부스러기 N개 + 열기 스파크. 법선 방향 반구로 튄다. */
   strikeBurst(point: Vec3Like, normal: Vec3Like, chipCount: number, sparkCount: number, stage: number, chipColor?: THREE.Color): void {
+    this.groundFlash(point, stage >= 3 ? 1.25 : stage >= 2 ? 1.1 : 1);
     for (let i = 0; i < chipCount; i++) {
       const chip = this.chips[this.chipCursor];
       this.chipCursor = (this.chipCursor + 1) % this.chips.length;
@@ -284,6 +368,7 @@ export class ImpactVfx {
    */
   shatterBurst(center: Vec3Like, radius: number, height: number, emberCount = 40, dustCount = 26): void {
     this.lastShatter = { embers: emberCount, dust: dustCount };
+    this.groundFlash({ x: center.x, y: center.y, z: center.z }, 1.8);
     for (let i = 0; i < dustCount; i++) {
       const a = this.rng() * Math.PI * 2;
       const r = this.rng() * radius;
@@ -384,6 +469,17 @@ export class ImpactVfx {
       }
       chip.mesh.rotation.x += chip.spin.x * dt;
       chip.mesh.rotation.y += chip.spin.y * dt;
+    }
+    for (const f of this.groundFlashes) {
+      if (!f.active) continue;
+      f.age += dt;
+      const t = f.age / f.duration;
+      if (t >= 1) {
+        f.active = false;
+        f.mesh.visible = false;
+        continue;
+      }
+      f.material.uniforms.uT.value = t;
     }
     for (const ring of this.groundRings) {
       if (!ring.active) continue;

@@ -31,6 +31,23 @@ export interface CrustTileSquashParams {
   readonly dampingRatio: number;
 }
 
+/** 바닥 들썩임: 맞은 돌은 순간 centerMeters(−0.06m) 꺼졌다 복귀, 반경 안 주변 돌은 충격파로 +neighborMeters(0.03m) 바운스. */
+export interface CrustTileBounceParams {
+  readonly centerMeters: number;
+  readonly neighborMeters: number;
+  readonly neighborRadiusMeters: number;
+  readonly springHz: number;
+  readonly dampingRatio: number;
+  /** 충격파가 퍼지는 속도 (멀수록 늦게 들썩인다). */
+  readonly waveSpeedMps: number;
+}
+
+/** 감쇠 스프링에 속도 v0를 주었을 때 최대 변위 = v0 / ω × 이 값. */
+function springImpulsePeak(zeta: number): number {
+  const wd = Math.sqrt(Math.max(1e-6, 1 - zeta * zeta));
+  return Math.exp((-zeta / wd) * Math.atan2(wd, zeta));
+}
+
 /** 가까우면 베벨·옆면까지, 이 거리(m)부터는 윗면만 그리는 LOD. */
 const CRUST_LOD_DISTANCE = 22;
 
@@ -65,6 +82,13 @@ export class CrustTile implements HarvestTarget {
   heaveVis = 0;
   squash = 1;
   squashVel = 0;
+  /** 바닥 들썩임 세로 오프셋 (m, 스프링) + 충격파가 닿기까지 남은 시간과 그때 줄 속도. */
+  bounceY = 0;
+  bounceVel = 0;
+  bounceDelay = 0;
+  bounceKick = 0;
+  /** 꺼진 그 프레임은 스프링을 돌리지 않는다 (−0.06m가 한 프레임은 그대로 그려지도록). */
+  bounceFresh = false;
   animating = false;
   /** 첫 타격점 (셀 중심 기준 로컬 x, z). 균열이 여기서 뻗는다. */
   hitLocalX = 0;
@@ -209,6 +233,8 @@ export interface CrustTileFieldOptions {
   readonly registry: VolcanicTileGridRegistry;
   readonly crackStages: number;
   readonly squash: CrustTileSquashParams;
+  /** 바닥 들썩임 (없으면 끔). */
+  readonly bounce?: CrustTileBounceParams;
   /** 화면 없이 물리·데이터만 (자동 검증기). */
   readonly visuals?: boolean;
 }
@@ -239,6 +265,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
   private readonly chunks: Chunk[] = [];
   private readonly active = new Set<CrustTile>();
   private readonly squash: CrustTileSquashParams;
+  private readonly bounceParams: CrustTileBounceParams | null;
   private readonly uniforms: CrustTileUniforms | null = null;
   private readonly textures: CrustCellTextures | null = null;
   private readonly shardMaterials = new Map<string, THREE.MeshStandardMaterial>();
@@ -271,6 +298,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
     this.stageCount = o.config.destruction.stageCount;
     this.destruction = o.config.destruction;
     this.squash = o.squash;
+    this.bounceParams = o.bounce ?? null;
     this.visuals = o.visuals ?? true;
     const g = o.config.grid;
     this.tileSize = g.tileSizeMeters;
@@ -385,6 +413,18 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
           .map((t) => ({ key: t, host: { cue: t.tileType.cue, x: t.placement.x, z: t.placement.z, topY: t.topY, innerRadius: t.placement.innerRadius, seed: t.placement.seed } })),
       );
       this.root.add(this.minerals.root);
+      // 셰이더 예열: 조각 균열 재질 + 돌 종류별 파편 재질을 숨은 메시로 미리 두어 첫 타격·첫 파괴 때 컴파일 멈춤을 없앤다
+      const first = this.tiles[0];
+      if (first) this.shardSwap.createWarmupMesh(first);
+      const warmGeometry = new THREE.TetrahedronGeometry(0.01);
+      for (const type of o.config.tileTypes) {
+        const warm = new THREE.Mesh(warmGeometry, this.shardMaterialFor(type));
+        warm.name = `CrustShardMaterialWarmup_${type.cue}`;
+        warm.visible = false;
+        warm.castShadow = true;
+        warm.frustumCulled = false;
+        this.root.add(warm);
+      }
     }
   }
 
@@ -556,23 +596,64 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
   punch(tile: CrustTile): void {
     tile.squash = this.squash.scaleY;
     tile.squashVel = 0;
+    this.bounce(tile, true);
     if (tile.crackStage >= 1) {
       this.shardSwap.ensure(tile);
       this.shardSwap.hit(tile);
     }
     if (this.textures) {
       const t = this.textures;
-      t.set(t.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, 0, this.shardSwap.has(tile) ? 0 : 1);
+      t.set(t.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, tile.bounceY, this.shardSwap.has(tile) ? 0 : 1);
       this.dirtyHit = true;
     }
     if (tile.crackStage >= this.destruction.smokeMinStage) this.heatSmoke?.attach(tile, tile.damageFactor);
     this.wake(tile);
   }
 
+  /**
+   * 바닥 들썩임: 맞은 돌은 순간 아래로 푹 꺼졌다가 스프링으로 복귀(dipCenter), 반경 안 주변 돌(1~2칸)은
+   * 거리만큼 늦게 도착한 충격파로 위로 살짝 들썩였다 가라앉는다 (최고 높이 neighborMeters, 멀수록 조금 약하게).
+   */
+  private bounce(center: CrustTile, dipCenter: boolean): void {
+    const b = this.bounceParams;
+    if (!b) return;
+    if (dipCenter) {
+      center.bounceY = b.centerMeters;
+      center.bounceVel = 0;
+      center.bounceFresh = true;
+      center.bounceDelay = 0;
+      center.bounceKick = 0;
+      this.wake(center);
+    }
+    const omega = 2 * Math.PI * b.springHz;
+    const peak = springImpulsePeak(b.dampingRatio);
+    const cx = center.placement.x;
+    const cz = center.placement.z;
+    const near = Math.max(0.05, center.placement.outerRadius ?? 0.25);
+    for (const n of this.targetsWithin(center.basePosition, b.neighborRadiusMeters + 0.4, center)) {
+      const d = Math.hypot(n.placement.x - cx, n.placement.z - cz);
+      if (d > b.neighborRadiusMeters) continue;
+      const fall = 1 - 0.35 * Math.min(1, Math.max(0, (d - near) / Math.max(1e-3, b.neighborRadiusMeters - near)));
+      n.bounceDelay = d / b.waveSpeedMps;
+      n.bounceKick = ((b.neighborMeters * fall) * omega) / peak;
+      this.wake(n);
+    }
+  }
+
+  /** 검증·디버그: 들썩임 상태. */
+  bounceState(tile: CrustTile): { y: number; vel: number; pending: boolean } {
+    return { y: tile.bounceY, vel: tile.bounceVel, pending: tile.bounceDelay > 0 || tile.bounceKick !== 0 };
+  }
+
   /** @internal 완전히 걷어냄: 셀 숨김, 콜라이더 끔, 레지스트리 갱신(TileCleared 발행), 바닥 드러냄. */
   clear(tile: CrustTile): void {
     // 완파: 벌어져 있던 그 3~4조각이 그대로 Rapier 물리 파편으로 (한 방 완파면 그 자리에서 조각을 만들어 바로 날린다)
     this.lastShatterPiecesCount = this.shardSwap.shatter(tile);
+    this.bounce(tile, false);
+    tile.bounceY = 0;
+    tile.bounceVel = 0;
+    tile.bounceDelay = 0;
+    tile.bounceKick = 0;
     tile.collider.setEnabled(false);
     this.active.delete(tile);
     tile.animating = false;
@@ -649,11 +730,33 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       tile.heaveVis = 0;
       const sub = Math.max(1, Math.ceil(dt / (1 / 240)));
       const h = dt / sub;
+      const bp = this.bounceParams;
+      const bw = bp ? 2 * Math.PI * bp.springHz : 0;
+      const bz = bp?.dampingRatio ?? 0;
+      const holdBounce = tile.bounceFresh;
+      if (holdBounce && dt > 0) tile.bounceFresh = false;
       for (let s = 0; s < sub; s++) {
         tile.squashVel += (-omega * omega * (tile.squash - 1) - 2 * zeta * omega * tile.squashVel) * h;
         tile.squash += tile.squashVel * h;
+        if (tile.bounceKick !== 0) {
+          tile.bounceDelay -= h;
+          if (tile.bounceDelay <= 0) {
+            tile.bounceVel += tile.bounceKick;
+            tile.bounceKick = 0;
+            tile.bounceDelay = 0;
+          }
+        }
+        if (!holdBounce && (tile.bounceY !== 0 || tile.bounceVel !== 0)) {
+          tile.bounceVel += (-bw * bw * tile.bounceY - 2 * bz * bw * tile.bounceVel) * h;
+          tile.bounceY += tile.bounceVel * h;
+        }
       }
-      const settled = !heaving && Math.abs(tile.squash - 1) < 1e-3 && Math.abs(tile.squashVel) < 1e-2
+      const bounceSettled = !tile.bounceFresh && !holdBounce && tile.bounceKick === 0 && Math.abs(tile.bounceY) < 2e-4 && Math.abs(tile.bounceVel) < 5e-3;
+      if (bounceSettled) {
+        tile.bounceY = 0;
+        tile.bounceVel = 0;
+      }
+      const settled = !heaving && bounceSettled && Math.abs(tile.squash - 1) < 1e-3 && Math.abs(tile.squashVel) < 1e-2
         && Math.abs(crackT - tile.crackVis) < 1e-3 && Math.abs(heatT - tile.heatVis) < 1e-3
         && Math.abs((tile.isTargeted ? 1 : 0) - tile.highlightVis) < 1e-3 && Math.abs(tile.heaveVis) < 1e-3;
       if (settled) {
@@ -669,7 +772,8 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       if (tex) {
         // 통합본 셰이더는 무손상 돌만 그린다 (피해 입은 돌은 조각으로 스왑돼 숨김): 균열·열압 0, 조준·눌림만
         tex.set(tex.state, tile.cellIndex, 0, 0, tile.highlightVis, tile.squash);
-        tex.set(tex.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, 0, this.shardSwap.has(tile) || tile.isShattered ? 0 : 1);
+        // hit.z = 들썩임 세로 오프셋 (셰이더가 돌 전체를 위아래로 옮긴다)
+        tex.set(tex.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, tile.isShattered ? 0 : tile.bounceY, this.shardSwap.has(tile) || tile.isShattered ? 0 : 1);
         this.dirtyState = true;
         this.dirtyHit = true;
       }

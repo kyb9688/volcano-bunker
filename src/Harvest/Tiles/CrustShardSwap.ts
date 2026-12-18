@@ -29,6 +29,8 @@ export interface ShardSwapStone {
   readonly hitLocalZ: number;
   /** 눌림 스프링 scaleY (필드가 돌린다). */
   readonly squash: number;
+  /** 해머 들썩임 세로 오프셋 (m, 필드가 돌린다). */
+  readonly bounceY?: number;
 }
 
 interface Piece {
@@ -131,6 +133,25 @@ export class CrustShardSwap {
       const t = f.body.translation();
       return new THREE.Vector3(t.x, t.y, t.z);
     });
+  }
+
+  /**
+   * 셰이더 예열용 숨은 조각 메시 (그 돌의 첫 조각 모양). 첫 타격 때 균열 셰이더를 컴파일하느라 멈추지 않도록
+   * 시작 시 미리 컴파일(main의 compileAsync)할 대상으로 둔다. 화면 없는 검증기에서는 null.
+   */
+  createWarmupMesh(stone: ShardSwapStone): THREE.Mesh | null {
+    if (!this.material) return null;
+    const p = stone.placement;
+    const template = this.o.cells[p.templateIndex];
+    const shape = shardLocalShape(template, template.subShards[0], this.o.geometry.patchSizeMeters, this.o.seamGapMeters, this.o.destruction.shardSeamGapMeters);
+    const m = new THREE.Mesh(buildShardGeometry(shape, p, template, this.o.geometry), this.material);
+    m.name = 'CrustShardWarmup';
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.visible = false;
+    m.frustumCulled = false;
+    this.root.add(m);
+    return m;
   }
 
   has(stone: ShardSwapStone): boolean {
@@ -306,7 +327,7 @@ export class CrustShardSwap {
         e.rattle = Math.max(0, 1 - e.rattleTime / 0.45);
       }
       this.apply(e, e.rattleTime);
-      const settled = Math.abs(spreadT - e.spreadVis) < 1e-5 && Math.abs(tiltT - e.tiltVis) < 1e-5 && e.rattle === 0 && Math.abs(e.stone.squash - 1) < 1e-3;
+      const settled = Math.abs(spreadT - e.spreadVis) < 1e-5 && Math.abs(tiltT - e.tiltVis) < 1e-5 && e.rattle === 0 && Math.abs(e.stone.squash - 1) < 1e-3 && Math.abs(e.stone.bounceY ?? 0) < 2e-4;
       if (settled) {
         e.spreadVis = spreadT;
         e.tiltVis = tiltT;
@@ -356,6 +377,7 @@ export class CrustShardSwap {
   private apply(e: Entry, rattleTime: number): void {
     const d = this.o.destruction;
     e.group.scale.set(1, e.stone.squash, 1);
+    e.group.position.y = e.stone.placement.groundY + (e.stone.bounceY ?? 0);
     for (const pc of e.pieces) {
       // 덜그럭: 감쇠 진동으로 들썩 (조각마다 위상이 달라 불규칙)
       const shake = e.rattle * Math.sin(rattleTime * 42 + pc.phase);

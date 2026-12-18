@@ -116,6 +116,14 @@ export function buildExteriorExpedition(o: ExteriorExpeditionOptions): ExteriorE
     registry: tileRegistry,
     crackStages: o.crackStages,
     squash: { scaleY: juice.tileSquashScaleY, springHz: juice.tileSquashSpringHz, dampingRatio: juice.tileSquashDampingRatio },
+    bounce: {
+      centerMeters: juice.tileBounceCenterMeters,
+      neighborMeters: juice.tileBounceNeighborMeters,
+      neighborRadiusMeters: juice.tileBounceNeighborRadiusMeters,
+      springHz: juice.tileBounceSpringHz,
+      dampingRatio: juice.tileBounceDampingRatio,
+      waveSpeedMps: juice.tileBounceWaveSpeedMps,
+    },
     visuals: o.visuals,
   });
   o.kit.attachTiles(tiles);

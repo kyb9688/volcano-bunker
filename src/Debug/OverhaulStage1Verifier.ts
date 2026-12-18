@@ -39,6 +39,7 @@ import { Stage1HarvestKit, readAimPose } from '../Harvest/Stage1HarvestKit.ts';
 import type { CrustTile } from '../Harvest/Tiles/VolcanicCrustTileField.ts';
 import { DroneRig } from '../Rigs/Drone/DroneRig.ts';
 import { FpvEffectState } from '../Rigs/Drone/Fpv/FpvEffectState.ts';
+import { DroneViewmodel } from '../Rigs/Drone/DroneViewmodel.ts';
 import { EXTERIOR_DRONE_SPAWN, buildExteriorExpedition, partFieldOrigins } from '../World/ExteriorExpedition.ts';
 import type { ExteriorExpedition } from '../World/ExteriorExpedition.ts';
 import { buildExteriorLayout, evaluateGroundHeight } from '../World/Terrain/ExteriorLayout.ts';
@@ -391,12 +392,14 @@ function testJuice(): TestResult {
     const shake = sim.rig.cameraRig.hammerJuiceState;
     t.check(`파쇄: Pitch 펀치 ${JUICE.shatterPitchDeg}°`, THREE.MathUtils.radToDeg(shake.pitchRad) <= JUICE.shatterPitchDeg * 0.6, `${THREE.MathUtils.radToDeg(shake.pitchRad).toFixed(2)}°`);
     t.check(`파쇄: ${JUICE.shatterShakeDurationSec}s 흔들림 시작`, shake.shaking);
-    let fovPeak = 0;
+    // 영상 반영: 파괴 막타는 FOV를 조인다 (72 → 72 − 9 → 탄성 복귀 72)
+    let fovLow = 0;
     run(sim, 0.2, () => {
-      fovPeak = Math.max(fovPeak, sim.rig.cameraRig.fovPunchOffsetDeg);
+      fovLow = Math.min(fovLow, sim.rig.cameraRig.fovOffsetDeg);
     });
-    t.near(`FOV 펀치 72 → ${72 + JUICE.fovPunchDeg} → 72`, fovPeak, JUICE.fovPunchDeg, 0.25);
-    t.near('FOV 복귀', sim.rig.cameraRig.fovPunchOffsetDeg, 0, 1e-6);
+    t.near(`FOV 줌 펀치 72 → ${72 - JUICE.fovShatterPunchDeg} → 72`, fovLow, -JUICE.fovShatterPunchDeg, 0.3);
+    run(sim, 1.6);
+    t.near('FOV 복귀', sim.rig.cameraRig.fovOffsetDeg, 0, 1e-3);
     t.check('흔들림 종료', !sim.rig.cameraRig.hammerJuiceState.shaking);
     // 지각 돌: 벌어져 있던 하위 조각 3~4개가 그대로 물리 파편 + 소형 파편 6~8개
     const D = tileConfig.destruction;
@@ -590,8 +593,153 @@ function testTenStageDestruction(): TestResult {
   return finishTest('8', '체력 비율 10단계 파괴 (stage 수식 · 지연 조각 스왑 · 벌어짐/기울기 · 잔열 · 완파 물리 파편)', t);
 }
 
+// ───────────── 9. 해머 타격감 (영상 반영: 4단계 스윙 · 막타 차등 · FOV 줌 펀치 · 바닥 섬광 · 들썩임 · 칼라 증기) ─────────────
+function testHammerFeel(): TestResult {
+  const t = new TestCase();
+  t.run('9', () => {
+    const J = chisel.impactJuice;
+    const W = chisel.hammerSwing;
+    const TLc = chisel.hammerTimeline;
+    t.check('막타 히트스톱 ≥ 일반 × 1.5', TLc.hitstopShatterSec >= TLc.hitstopCrackSec * 1.5, `${TLc.hitstopCrackSec}s → ${TLc.hitstopShatterSec}s`);
+    t.check('막타 FOV 펀치 ≥ 일반 × 1.5 (−6° → −9°)', J.fovStrikePunchDeg === 6 && J.fovShatterPunchDeg === 9);
+    t.check('막타 카메라 밀림 배율 ≥ 1.5', J.shatterPunchScale >= 1.5, `×${J.shatterPunchScale}`);
+    t.check('swingPower 막타 1.35', W.shatterSwingPower === 1.35);
+    t.check('내리꽂기 easeIn t³ (t = 0.5 → 0.125)', Math.abs(HammerEasing.easeInCubic(0.5) - 0.125) < 1e-12);
+
+    // ── 뷰모델 단독: ① 들기 → ② 정점 멈칫 → ③ 내리꽂기 → ④ 박힘 + 묵직한 뽑기 ──
+    const vm = new DroneViewmodel(droneConfig);
+    const still = { yawRate: 0, pitchRate: 0, localVelocityX: 0, localVelocityZ: 0, maxSpeed: 1, timeSec: 0 };
+    const step = (sec: number) => {
+      const n = Math.max(1, Math.round(sec / (1 / 240)));
+      for (let i = 0; i < n; i++) vm.update(sec / n, still);
+    };
+    const REST = vm.getState().restPitch;
+    const windup = 0.13;
+    const strike = 0.06;
+    const rise = (windup * W.windupRiseSec) / (W.windupRiseSec + W.apexHoldSec);
+    vm.beginHammerSwing('right', windup, strike, false);
+    step(rise);
+    let s = vm.getState();
+    t.near('① 들기 끝: swingPitch = REST + 0.55', s.rightSwingPitch, REST + 0.55, 1e-3);
+    const apexStart = s.rightPose.pitch;
+    step((windup - rise) * 0.9);
+    s = vm.getState();
+    t.check('② 정점 멈칫: 거의 그대로 (≤ 0.03rad)', s.rightPhase === 'windup' && Math.abs(s.rightPose.pitch - apexStart) <= 0.03, `${(s.rightPose.pitch - apexStart).toFixed(4)}rad`);
+    step((windup - rise) * 0.1 + strike * 0.5);
+    s = vm.getState();
+    const apex = REST + 0.55;
+    const half = (apex - s.rightSwingPitch) / (apex - (REST - 0.88));
+    t.check('③ 내리꽂기 절반 시간에 진행 ≈ 0.125 (t³)', s.rightPhase === 'strike' && half > 0.08 && half < 0.2, half.toFixed(3));
+    vm.triggerStrikeRecoil('right', false);
+    s = vm.getState();
+    t.near('③ 일반 타격: swingPower 1.0, 바닥 pitch = REST − 0.88', s.rightSwingPitch, REST - 0.88, 1e-9);
+    t.equal('일반 swingPower', s.rightSwingPower, 1);
+    vm.beginHammerRecovery('right', 0.535, 'crack');
+    step(0.02);
+    s = vm.getState();
+    t.check('④ 히트스톱 직후 잠깐 박힌 채 (pitch 변화 < 0.02)', Math.abs(s.rightPose.pitch - (REST - 0.88)) < 0.02, s.rightPose.pitch.toFixed(3));
+    step(0.03);
+    const jets = vm.getState().steamJets;
+    t.check('타격 직후(0.05s) 칼라 양옆 증기 좌우로 분사', jets.left >= 8 && jets.right >= 8, `왼 ${jets.left} / 오 ${jets.right}`);
+    step(W.pullOutSec - 0.05);
+    s = vm.getState();
+    t.check(`④ ${W.pullOutSec}s 안에 묵직하게 뽑혀 대기 pitch로`, Math.abs(s.rightPose.pitch - REST) < 0.05, `${s.rightPose.pitch.toFixed(3)} / ${REST}`);
+    step(0.4);
+    t.equal('복귀 후 대기', vm.getState().rightPhase, 'idle');
+    // 막타: 더 높이 들고 정점에서 더 오래 멈칫, swingPower 1.35
+    vm.beginHammerSwing('right', windup, strike, true);
+    const riseS = (windup * W.windupRiseSec) / (W.windupRiseSec + W.apexHoldShatterSec);
+    step(riseS);
+    s = vm.getState();
+    t.near('막타 들기: REST + 0.55 × 1.35 (더 높이)', s.rightSwingPitch, REST + 0.55 * 1.35, 1e-3);
+    t.check('막타 정점 멈칫이 더 길다 (0.08 : 0.05)', windup - riseS > windup - rise, `${(windup - riseS).toFixed(3)}s > ${(windup - rise).toFixed(3)}s`);
+    step(windup - riseS + strike);
+    vm.triggerStrikeRecoil('right', true);
+    s = vm.getState();
+    t.equal('막타 triggerStrikeRecoil → swingPower 1.35', s.rightSwingPower, 1.35);
+    t.near('막타 바닥 pitch = REST − 0.88 × 1.35', s.rightSwingPitch, REST - 0.88 * 1.35, 1e-9);
+    vm.beginHammerRecovery('right', 0.51, 'shatter');
+    step(0.9);
+    vm.dispose();
+
+    // ── 게임 안: 카메라 FOV 줌 펀치 · 밀림 · 히트스톱 · 바닥 섬광 · 들썩임 ──
+    const sim = createSim();
+    sim.rig.cameraRig.punchRecoveryLambda = J.punchRecoveryLambda;
+    sim.rig.cameraRig.fovSpringDampingRatio = J.fovSpringDampingRatio;
+    const cam = sim.rig.cameraRig;
+    const tool = sim.kit.tool;
+    const tiles = sim.ex.tiles;
+    teleport(sim, 4.5, -18.5, 0, -18);
+    const tile = tool.currentTarget!.node as CrustTile;
+    t.check('일반 돌 조준', tile.targetKind === 'tile', tile.nodeId);
+    const flashBefore = sim.kit.vfx.groundFlashState.count;
+    // 들기 동안 FOV가 넓어지는지 (+2°), 타격 순간 −6°
+    let widen = 0;
+    const strikes0 = tool.stats.strikes;
+    tool.triggerPrimaryStrike();
+    let guard = 0;
+    while (tool.stats.strikes === strikes0 && guard++ < 120) {
+      widen = Math.max(widen, cam.fovOffsetDeg);
+      frame(sim);
+    }
+    t.near(`들기: FOV +${J.fovWindupWidenDeg}° 살짝 넓어짐`, widen, J.fovWindupWidenDeg, 0.25);
+    t.near(`일반 타격: FOV −${J.fovStrikePunchDeg}° 순간 조임`, cam.fovOffsetDeg, -J.fovStrikePunchDeg, 0.3);
+    t.near('일반 히트스톱 0.025s', sim.kit.hitStop.lastDurationSec, TLc.hitstopCrackSec, 1e-12);
+    const backCrack = cam.impactPunch.backMeters;
+    const gf = sim.kit.vfx.groundFlashState;
+    t.check('바닥 임팩트 섬광 켜짐', gf.count === flashBefore + 1 && gf.active >= 1, JSON.stringify(gf));
+    // 들썩임: 맞은 돌 −0.06m, 주변 1~2칸 +0.03m 탄성 바운스
+    t.check(`맞은 돌 순간 ${J.tileBounceCenterMeters}m 푹 꺼짐`, tiles.bounceState(tile).y <= J.tileBounceCenterMeters * 0.85, tiles.bounceState(tile).y.toFixed(4));
+    const R = J.tileBounceNeighborRadiusMeters;
+    const near = tiles.targetsWithin(tile.basePosition, R + 0.4, tile).filter((n) => Math.hypot(n.placement.x - tile.placement.x, n.placement.z - tile.placement.z) <= R);
+    const far = tiles.targetsWithin(tile.basePosition, R + 1.2, tile).filter((n) => Math.hypot(n.placement.x - tile.placement.x, n.placement.z - tile.placement.z) > R + 0.3);
+    const peaks = new Map<CrustTile, number>();
+    let minCenter = 0;
+    let fovMin = 0;
+    let fovOvershoot = 0;
+    run(sim, 0.45, () => {
+      for (const n of near) peaks.set(n, Math.max(peaks.get(n) ?? 0, tiles.bounceState(n).y));
+      minCenter = Math.min(minCenter, tiles.bounceState(tile).y);
+      fovMin = Math.min(fovMin, cam.fovOffsetDeg);
+      fovOvershoot = Math.max(fovOvershoot, cam.fovOffsetDeg);
+    });
+    t.check('섬광 0.08s 뒤 꺼짐', sim.kit.vfx.groundFlashState.active === 0);
+    const pk = [...peaks.values()];
+    t.check(`주변 돌 ${near.length}개 (1~2칸, ${R}m 안)`, near.length >= 4, `${near.length}개`);
+    t.check(`주변 돌 모두 위로 들썩임 (최고 +${J.tileBounceNeighborMeters}m)`, pk.every((y) => y > 0.015) && Math.max(...pk) <= J.tileBounceNeighborMeters + 0.002, `${(Math.min(...pk) * 1000).toFixed(1)} ~ ${(Math.max(...pk) * 1000).toFixed(1)}mm`);
+    t.check('반경 밖 돌은 그대로', far.length > 0 && far.every((n) => tiles.bounceState(n).y === 0 && !tiles.bounceState(n).pending), `${far.length}개`);
+    t.check('FOV 탄성 복귀 (살짝 되튐 후 0으로)', fovOvershoot > 0.2, `되튐 +${fovOvershoot.toFixed(2)}°`);
+    run(sim, 1.6);
+    t.check('들썩임 복귀 (모두 0)', [tile, ...near].every((n) => n.isShattered || tiles.bounceState(n).y === 0));
+    t.near('FOV 복귀 0', cam.fovOffsetDeg, 0, 1e-3);
+    // 막타까지
+    waitReady(sim);
+    let hits = 0;
+    while (!tile.isShattered && hits++ < 8) {
+      strikeNow(sim);
+      if (!tile.isShattered) {
+        run(sim, 1.6);
+        waitReady(sim);
+      }
+    }
+    t.check('막타로 파괴', tile.isShattered);
+    t.near(`막타: FOV −${J.fovShatterPunchDeg}° 순간 조임`, cam.fovOffsetDeg, -J.fovShatterPunchDeg, 0.3);
+    t.near('막타 히트스톱 0.05s (일반의 2배)', sim.kit.hitStop.lastDurationSec, TLc.hitstopShatterSec, 1e-12);
+    const backShatter = cam.impactPunch.backMeters;
+    t.check('막타 카메라 밀림 ≥ 일반 × 1.5', backShatter >= backCrack * 1.5 - 1e-9, `${(backCrack * 1000).toFixed(1)}mm → ${(backShatter * 1000).toFixed(1)}mm`);
+    let nb = 0;
+    run(sim, 0.3, () => {
+      nb = Math.max(nb, ...near.filter((n) => !n.isShattered).map((n) => tiles.bounceState(n).y));
+    });
+    t.check('막타에도 주변 돌 들썩임', nb > 0.015, `${(nb * 1000).toFixed(1)}mm`);
+    t.check('막타 바닥 섬광 (파괴 버스트)', sim.kit.vfx.groundFlashState.count >= flashBefore + 3);
+    t.check(`fovMin 기록 (${fovMin.toFixed(2)}°)`, fovMin < -5);
+  });
+  return finishTest('9', '해머 타격감 (4단계 스윙 · 막타 1.35 · FOV −6°/−9° · 1.5배 펀치 · 바닥 섬광 · 들썩임 · 칼라 증기)', t);
+}
+
 export async function runOverhaulVerification(output: Pick<ILogger, 'info' | 'error'> = console): Promise<VerificationReport> {
   await RAPIER.init();
-  const tests = [testTileCoverage(), testClimb(), testTileCleared(), testTimeline(), testJuice(), testAimAssist(), testConfigs(), testTenStageDestruction()];
+  const tests = [testTileCoverage(), testClimb(), testTileCleared(), testTimeline(), testJuice(), testAimAssist(), testConfigs(), testTenStageDestruction(), testHammerFeel()];
   return buildReport('대규모 개편: 지각 타일·일체형 해머·HUD·콘솔 유도 검증', tests, output);
 }
