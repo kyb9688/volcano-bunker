@@ -389,17 +389,122 @@ for (let id = 0; id < K; id++) {
   templates[id].neighbors = [...set].map((s) => s.split(',').map(Number)).map(([t, du, dv]) => [templates[t].cellTemplateId, du, dv]);
 }
 
+// ───────────── 3-2. 돌 1개 → 하위 조각 3~4개 (Sub-Shards) ─────────────
+// 돌 중심 부근의 허브에서 지터링된 방사형 절단선 3~4개로 섹터를 나누고, 섹터(볼록 쐐기)마다
+// Sutherland–Hodgman으로 돌 다각형을 잘라 빈틈없이 맞물리는 조각을 만든다.
+// outwardDir = 돌 중심 → 조각 중심 (로컬 [dx, dz], z = −v), tiltAxis = outwardDir에 수직(바깥 모서리가 들리는 쪽) + 지터.
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const polyArea = (pts) => { let a = 0; for (let i = 0; i < pts.length; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length]; a += x0 * y1 - x1 * y0; } return a / 2; };
+const polyCentroid = (pts) => {
+  let A = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length]; const c = x0 * y1 - x1 * y0; A += c; cx += (x0 + x1) * c; cy += (y0 + y1) * c; }
+  return Math.abs(A) < 1e-12 ? pts[0] : [cx / (3 * A), cy / (3 * A)];
+};
+const inPoly = (x, y, pts) => { let s = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) s = !s; } return s; };
+/** 반평면 f(p) = sx·(p − h) × d ≥ 0 으로 자르기. */
+function clipHalf(pts, hx, hy, dx, dy, sign) {
+  const f = ([x, y]) => sign * (dx * (y - hy) - dy * (x - hx));
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const fa = f(a), fb = f(b);
+    if (fa >= 0) out.push(a);
+    if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+  }
+  // 거의 겹친 꼭짓점 정리
+  return out.filter((p, i) => Math.hypot(p[0] - out[(i + 1) % out.length][0], p[1] - out[(i + 1) % out.length][1]) > 1e-5);
+}
+const SHARD = { minShare: 0.12, jitter: 0.22, hubOffset: 0.12, tiltJitterRad: 0.44 };
+for (const [id, t] of templates.entries()) {
+  const rng = mulberry32(9001 + id * 7919);
+  const poly = t.uvVertices;
+  const [cu, cv] = t.uvCenter;
+  const area = Math.abs(polyArea(poly));
+  let inner = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const [ax, ay] = poly[i], [bx, by] = poly[(i + 1) % poly.length];
+    const ex = bx - ax, ey = by - ay;
+    const s = Math.max(0, Math.min(1, ((cu - ax) * ex + (cv - ay) * ey) / Math.max(1e-12, ex * ex + ey * ey)));
+    inner = Math.min(inner, Math.hypot(ax + ex * s - cu, ay + ey * s - cv));
+  }
+  let best = null;
+  for (let attempt = 0; attempt < 40 && !best; attempt++) {
+    const k = t.areaRatio > 0.022 ? (rng() < 0.75 ? 4 : 3) : rng() < 0.3 ? 4 : 3;
+    const nominal = (Math.PI * 2) / k;
+    const base = rng() * Math.PI * 2;
+    const angles = Array.from({ length: k }, (_, i) => base + i * nominal + (rng() * 2 - 1) * SHARD.jitter * nominal);
+    const ha = rng() * Math.PI * 2, hr = rng() * SHARD.hubOffset * inner;
+    let hx = cu + Math.cos(ha) * hr, hy = cv + Math.sin(ha) * hr;
+    if (!inPoly(hx, hy, poly)) { hx = cu; hy = cv; }
+    const shards = [];
+    for (let i = 0; i < k; i++) {
+      const a0 = angles[i], a1 = angles[(i + 1) % k];
+      let piece = clipHalf(poly, hx, hy, Math.cos(a0), Math.sin(a0), 1);
+      if (piece.length >= 3) piece = clipHalf(piece, hx, hy, Math.cos(a1), Math.sin(a1), -1);
+      if (piece.length < 3) break;
+      shards.push(piece);
+    }
+    if (shards.length !== k) continue;
+    const areas = shards.map((s) => Math.abs(polyArea(s)));
+    const total = areas.reduce((a, b) => a + b, 0);
+    if (Math.abs(total - area) > area * 0.01) continue;
+    if (Math.min(...areas) < area * SHARD.minShare) continue;
+    // 오목한 돌을 볼록 쐐기로 자르면 돌 밖을 지나는 다리 변이 생길 수 있다 → 모든 변의 중점이 돌 안(또는 윤곽 위)이어야 한다
+    const onEdge = (x, y) => {
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, ay] = poly[i], [bx, by] = poly[(i + 1) % poly.length];
+        const ex = bx - ax, ey = by - ay;
+        const s = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / Math.max(1e-12, ex * ex + ey * ey)));
+        if (Math.hypot(ax + ex * s - x, ay + ey * s - y) < 2e-4) return true;
+      }
+      return false;
+    };
+    const bridged = shards.some((s) => s.some((a, i) => {
+      const b = s[(i + 1) % s.length];
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      return !inPoly(mx, my, poly) && !onEdge(mx, my);
+    }));
+    if (bridged) continue;
+    best = { shards, hub: [hx, hy] };
+  }
+  if (!best) throw new Error(`${t.cellTemplateId}: 하위 조각 분할 실패`);
+  t._hub = best.hub;
+  t.subShards = best.shards.map((pts, shardIndex) => {
+    const [sx, sy] = polyCentroid(pts);
+    // uv(v 위쪽) → 로컬 (x, z = −v)
+    let dx = sx - cu, dz = -(sy - cv);
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len; dz /= len;
+    // 바깥 모서리가 들리는 축 (축 × 바깥 방향의 y > 0) 에서 ±25° 흔든다
+    const ta = Math.atan2(dx, -dz) + (rng() * 2 - 1) * SHARD.tiltJitterRad;
+    return {
+      shardIndex,
+      uvVertices: pts.map(([u, v]) => [+u.toFixed(5), +v.toFixed(5)]),
+      uvCenter: [+sx.toFixed(5), +sy.toFixed(5)],
+      outwardDir: [+dx.toFixed(4), +dz.toFixed(4)],
+      tiltAxis: [+Math.cos(ta).toFixed(4), +Math.sin(ta).toFixed(4)],
+    };
+  });
+}
+
 const json = {
   source: 'public/textures/lava_crust_albedo_clean.png',
   generatedBy: 'scripts/extract-lava-crust-cells.mjs',
   textureSizePx: W,
   params: { workSize: S, darkRatio: P.darkRatio, redExcess: P.redExcess, crackDilate: P.crackDilate, minAreaRatio: P.minAreaRatio },
-  cells: templates.map(({ _pix, ...t }) => t),
+  cells: templates.map(({ _pix, _hub, ...t }) => t),
 };
 writeFileSync(OUT_JSON, JSON.stringify(json, null, 1) + '\n');
 
 // ───────────── 4. 디버그 이미지 ─────────────
-const dbg = src.data.slice(); // 원본(마크 포함) 위에 그린다
+const dbg = img.slice(); // 마크를 지운 클린 이미지 위에 그린다 (우측 하단 마크 제거 확인용)
 const put = (x, y, r, g, b) => { x = ((Math.round(x) % W) + W) % W; y = ((Math.round(y) % H) + H) % H; const k = (y * W + x) * 3; dbg[k] = r; dbg[k + 1] = g; dbg[k + 2] = b; };
 const line = (x0, y0, x1, y1, r, g, b, t = 2) => {
   const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
@@ -412,6 +517,43 @@ const text = (s, x, y, sc) => {
     for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (g[j * 3 + i] === '1') for (let b = 0; b < sc; b++) for (let a = 0; a < sc; a++) put(x + (n * 4 + i) * sc + a, y + j * sc + b, 255, 255, 80);
   });
 };
+// 하위 조각 분할선: 조각 변 중 바깥 윤곽 위에 있지 않은 변(= 절단선)을 노란 점선으로
+const distToPoly = (x, y, pts) => {
+  let d = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+    const ex = bx - ax, ey = by - ay;
+    const s = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / Math.max(1e-12, ex * ex + ey * ey)));
+    d = Math.min(d, Math.hypot(ax + ex * s - x, ay + ey * s - y));
+  }
+  return d;
+};
+// 점선 위상 = 허브(절단선이 모두 지나는 점)로부터의 거리 → 같은 절단선을 두 번 그려도 점선이 겹친다
+const dashed = (x0, y0, x1, y1, hx, hy) => {
+  const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
+  for (let s = 0; s <= n; s++) {
+    const x = x0 + ((x1 - x0) * s) / n, y = y0 + ((y1 - y0) * s) / n;
+    if (Math.floor(Math.hypot(x - hx, y - hy) / 14) % 2 === 1) continue;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) put(x + i, y + j, 255, 214, 0);
+  }
+};
+let cutEdges = 0;
+for (const t of templates) {
+  const drawn = new Set(); // 이웃 조각이 같은 절단 변을 공유하므로 한 번만 (점선 위상이 겹쳐 실선처럼 보이지 않게)
+  for (const sh of t.subShards) {
+    const p = sh.uvVertices;
+    for (let i = 0; i < p.length; i++) {
+      let a = p[i], b = p[(i + 1) % p.length];
+      if (distToPoly((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, t.uvVertices) < 2e-4) continue;
+      if (a[0] > b[0] || (a[0] === b[0] && a[1] > b[1])) [a, b] = [b, a];
+      const key = `${a[0].toFixed(4)},${a[1].toFixed(4)},${b[0].toFixed(4)},${b[1].toFixed(4)}`;
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+      dashed(a[0] * W, (1 - a[1]) * H, b[0] * W, (1 - b[1]) * H, t._hub[0] * W, (1 - t._hub[1]) * H);
+      cutEdges++;
+    }
+  }
+}
 for (const [n, t] of templates.entries()) {
   // 펼친 좌표 그대로 그리고 토로이달로 감싸 찍는다
   const pts = t.uvVertices.map(([u, v]) => [u * W, (1 - v) * H]);
@@ -422,4 +564,6 @@ for (const [n, t] of templates.entries()) {
 writeFileSync(OUT_DEBUG, encodePng(W, H, dbg));
 const vc = templates.map((t) => t.uvVertices.length);
 const diam = templates.map((t) => 2 * Math.sqrt((t.areaRatio * 3.2 * 3.2) / Math.PI));
+const shardCounts = templates.map((t) => t.subShards.length);
+console.log(`[shards] 하위 조각 ${shardCounts.reduce((a, b) => a + b, 0)}개 (돌당 3개 ${shardCounts.filter((c) => c === 3).length} · 4개 ${shardCounts.filter((c) => c === 4).length}) · 절단 변 ${cutEdges}`);
 console.log(`[cells] 돌 ${K}개 · 꼭짓점 ${Math.min(...vc)}~${Math.max(...vc)} · 지름(3.2m 패치) ${Math.min(...diam).toFixed(2)}~${Math.max(...diam).toFixed(2)}m 평균 ${(diam.reduce((a, b) => a + b) / K).toFixed(2)}m`);

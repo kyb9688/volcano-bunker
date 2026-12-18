@@ -28,6 +28,8 @@ export interface HarvestTarget {
   readonly requiredToolTier: number;
   readonly maxDurability: number;
   readonly currentDurability: number;
+  /** 파괴 때 도구가 뿌릴 소형 파편 수 (없으면 설정 shardsPerNodeMin~Max). 지각 돌은 자기 조각을 직접 날리고 소형 파편 6~8개만 더한다. */
+  readonly shatterDebrisCount?: number;
   applyStrike(payload: StrikePayload): HitResult;
   setTargeted(targeted: boolean): void;
   centroid(out?: THREE.Vector3): THREE.Vector3;

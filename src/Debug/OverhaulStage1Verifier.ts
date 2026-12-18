@@ -15,7 +15,7 @@ import type { ILogger } from '../Core/Contracts/CommonTypes.ts';
 import { EventBus } from '../Core/Events/EventBus.ts';
 import type { GameEventMap, HammerImpactEvent, TileClearedEvent } from '../Core/Events/GameEvents.ts';
 import { evaluateFormula } from '../Core/Formulas/FormulaDefinition.ts';
-import { HammerEasing, evaluateHammerTimeline, isWithinInputBuffer } from '../Core/Formulas/HarvestFormulas.ts';
+import { HammerEasing, evaluateDamageStage, evaluateHammerTimeline, evaluateResidualGlow, evaluateShardSpread, evaluateShardTiltRad, isWithinInputBuffer, smoothstep } from '../Core/Formulas/HarvestFormulas.ts';
 import { GameState } from '../Core/StateMachine/GameState.ts';
 import { GameStateManager } from '../Core/StateMachine/GameStateManager.ts';
 import { RigRegistry } from '../Core/StateMachine/RigRegistry.ts';
@@ -398,8 +398,12 @@ function testJuice(): TestResult {
     t.near(`FOV 펀치 72 → ${72 + JUICE.fovPunchDeg} → 72`, fovPeak, JUICE.fovPunchDeg, 0.25);
     t.near('FOV 복귀', sim.rig.cameraRig.fovPunchOffsetDeg, 0, 1e-6);
     t.check('흔들림 종료', !sim.rig.cameraRig.hammerJuiceState.shaking);
+    // 지각 돌: 벌어져 있던 하위 조각 3~4개가 그대로 물리 파편 + 소형 파편 6~8개
+    const D = tileConfig.destruction;
+    const pieces = sim.ex.tiles.lastShatterPieces;
+    t.check('완파: 하위 조각 3~4개가 물리 파편으로', pieces >= 3 && pieces <= 4, `${pieces}개`);
     const shards = sim.kit.shards.lastBurstCount;
-    t.check(`파편 ${chisel.shatterPhysics.shardsPerNodeMin}~${chisel.shatterPhysics.shardsPerNodeMax}개 (명세 12~16)`, shards >= 12 && shards <= 16, `${shards}개`);
+    t.check(`소형 파편 ${D.extraDebrisMin}~${D.extraDebrisMax}개 추가`, shards >= D.extraDebrisMin && shards <= D.extraDebrisMax, `${shards}개`);
     const burst = sim.kit.vfx.lastShatterBurst;
     t.check('불씨 ≥ 20개 + 먼지', burst.embers >= 20 && burst.dust > 0, JSON.stringify(burst));
     t.check('파쇄 HammerImpact = shatter', sim.impacts.at(-1)?.outcome === 'shatter');
@@ -471,8 +475,123 @@ function testConfigs(): TestResult {
   return finishTest('cfg', '팔레트·콘솔 유도·라벨 설정 교차 검증', t);
 }
 
+// ───────────── 8. 체력 비율 10단계 파괴 (지연 조각 스왑 · 벌어짐 · 잔열 · 완파 파편) ─────────────
+function testTenStageDestruction(): TestResult {
+  const t = new TestCase();
+  t.run('8', () => {
+    const D = tileConfig.destruction;
+    const dmgLv1 = effectAt('ChiselPower', 1);
+    t.near('Lv.1 공격력 10.0', dmgLv1, 10, 1e-12);
+    const basic = nodesConfig.nodes.find((n) => n.nodeTypeId === tileConfig.basicTileTypeId)!;
+    t.near('일반 돌 maxDurability 40.0', basic.maxDurability, 40, 1e-12);
+    // 수식만: 타격 횟수 분기 없이 체력 비율로
+    const seq = (hp: number, dmg: number) => {
+      const out: number[] = [];
+      for (let cur = hp; cur > 0; ) {
+        cur = Math.max(0, cur - dmg);
+        out.push(evaluateDamageStage(cur, hp, D.stageCount));
+      }
+      return out;
+    };
+    t.equal('수식: Lv.1 4타 2 → 5 → 7 → 10', seq(40, dmgLv1).join(','), '2,5,7,10');
+    t.equal('수식: 고내구도 암반 10타 1 → … → 10', seq(100, dmgLv1).join(','), '1,2,3,4,5,6,7,8,9,10');
+    t.equal('수식: 고공격력 2타 5 → 10', seq(40, 20).join(','), '5,10');
+    t.equal('무손상 stage 0', evaluateDamageStage(40, 40), 0);
+    t.equal('0.5% 피해도 stage 1 (clamp)', evaluateDamageStage(39.8, 40), 1);
+    t.equal('99% 피해 stage 9 (체력 남으면 10 아님)', evaluateDamageStage(0.4, 40), 9);
+    t.near('spread(s=0.5) = 0.042 · 0.5^1.6', evaluateShardSpread(0.5, D.maxSpreadMeters, D.spreadExponent), 0.042 * Math.pow(0.5, 1.6), 1e-12);
+    t.near('tilt(s=0.9) = 8° · 0.9^1.8', evaluateShardTiltRad(0.9, D.maxTiltDeg, D.tiltExponent), ((8 * Math.PI) / 180) * Math.pow(0.9, 1.8), 1e-12);
+    t.check('잔열: stage 1~3 = 0', [0.1, 0.2, 0.3].every((x) => evaluateResidualGlow(x, D.glowStartFactor, D.glowFullFactor) === 0));
+    t.near('잔열: stage 7 = smoothstep(0.4, 0.9, 0.7)', evaluateResidualGlow(0.7, D.glowStartFactor, D.glowFullFactor), smoothstep(0.4, 0.9, 0.7), 1e-12);
+    t.check('잔열: 4 → 9 단조 증가', [0.4, 0.5, 0.6, 0.7, 0.8, 0.9].every((x, i, a) => i === 0 || evaluateResidualGlow(x, 0.4, 0.9) > evaluateResidualGlow(a[i - 1], 0.4, 0.9)));
+
+    // 실제 돌 (게임 필드 + 물리): 세 가지 공격력 모두 같은 식으로
+    const sim = createSim();
+    const tiles = sim.ex.tiles;
+    const pick = (x: number, z: number) => {
+      const tl = tiles.tileAt(x, z)!;
+      return tl.tileType.cue === 'none' && !tl.isShattered ? tl : tiles.all.find((o) => o.tileType.cue === 'none' && !o.isShattered && Math.hypot(o.placement.x - x, o.placement.z - z) < 3)!;
+    };
+    const strike = (tile: CrustTile, damage: number) => {
+      const hp = new THREE.Vector3(tile.placement.x + 0.05, tile.topY, tile.placement.z - 0.03);
+      return tile.applyStrike({ damage, toolTier: 9, hitPoint: hp, hitNormal: new THREE.Vector3(0, 1, 0), direction: new THREE.Vector3(0, -1, 0), spreadsCracks: false, timestampSec: sim.time });
+    };
+    const cases: Array<{ name: string; damage: number; expect: string; x: number; z: number }> = [
+      { name: 'Lv.1 4타', damage: dmgLv1, expect: '2,5,7,10', x: 4, z: -16 },
+      { name: '고내구도 10타 (같은 비율: 40 / 4)', damage: 4, expect: '1,2,3,4,5,6,7,8,9,10', x: -4, z: -16 },
+      { name: '고공격력 2타', damage: 20, expect: '5,10', x: 2, z: -22 },
+    ];
+    for (const c of cases) {
+      const tile = pick(c.x, c.z);
+      const before = tiles.instanceState(tile);
+      t.check(`${c.name}: 타격 전 통합본(병합 메시)으로만`, !before.swapped && before.visible, JSON.stringify(before));
+      const stages: number[] = [];
+      let prevSpread = -1;
+      let spreadOk = true;
+      let tiltOk = true;
+      let swapOk = true;
+      let glowOk = true;
+      let rattleOk = true;
+      let smokeOk = true;
+      let pieces = 0;
+      let early = 0;
+      while (!tile.isShattered && stages.length < 12) {
+        const r = strike(tile, c.damage);
+        stages.push(r.crackStage);
+        if (r.shattered) break;
+        const st = tiles.instanceState(tile);
+        if (!(st.swapped && !st.mergedVisible && st.visible)) swapOk = false;
+        const sh = tiles.shardState(tile);
+        pieces = sh.pieces;
+        if (r.crackStage >= D.rattleMinStage && !(sh.rattle > 0)) rattleOk = false;
+        if (r.crackStage < D.rattleMinStage && sh.rattle > 0) rattleOk = false;
+        const s = r.crackStage / D.stageCount;
+        if (r.residualGlow !== evaluateResidualGlow(s, D.glowStartFactor, D.glowFullFactor)) glowOk = false;
+        if (r.crackStage <= D.dustOnlyMaxStage && r.residualGlow !== 0) glowOk = false;
+        if ((r.crackStage >= D.smokeMinStage) !== tiles.smokingCount > 0) smokeOk = false;
+        run(sim, 0.9);
+        const after = tiles.shardState(tile);
+        if (Math.abs(after.spread - after.targetSpread) > 2e-4) spreadOk = false;
+        if (Math.abs(after.tiltRad - after.targetTiltRad) > 2e-3) tiltOk = false;
+        if (after.spread <= prevSpread) spreadOk = false;
+        prevSpread = after.spread;
+        if (r.crackStage <= 3) early = Math.max(early, after.spread);
+      }
+      t.equal(`${c.name}: stage 순서`, stages.join(','), c.expect);
+      t.check(`${c.name}: stage ≥ 1부터 통합본 숨김 + 하위 조각 3~4개 스왑`, swapOk && pieces >= 3 && pieces <= 4, `${pieces}조각`);
+      t.check(`${c.name}: 조각 벌어짐 = 0.042·s^1.6 (단조 증가)`, spreadOk, `마지막 ${(prevSpread * 1000).toFixed(1)}mm`);
+      t.check(`${c.name}: 조각 기울기 = 8°·s^1.8`, tiltOk);
+      // 0.042·s^1.6: stage 1 1.0mm · 2 3.2mm · 3 6.1mm — stage 9(36.5mm)의 1/5 이하 = 밀착 실금
+      const nine = evaluateShardSpread(0.9, D.maxSpreadMeters, D.spreadExponent);
+      if (stages.some((x) => x <= 3)) t.check(`${c.name}: stage 1~3은 밀착 실금 (stage 9 벌어짐의 1/5 이하)`, early <= nine / 5, `${(early * 1000).toFixed(2)}mm / ${(nine * 1000).toFixed(1)}mm`);
+      t.check(`${c.name}: 잔열 = s < 0.4 ? 0 : smoothstep(0.4, 0.9, s)`, glowOk);
+      t.check(`${c.name}: stage 8~9만 덜그럭`, rattleOk);
+      t.check(`${c.name}: stage 6~9만 열기 연기`, smokeOk);
+      // 완파: 그 조각들이 물리 파편으로 → 바깥·위로
+      const launched = tiles.lastShatterPieces;
+      t.check(`${c.name}: 완파 → 조각 ${pieces || '3~4'}개 그대로 물리 파편`, launched >= 3 && launched <= 4 && (pieces === 0 || launched === pieces), `${launched}개`);
+      const cx = tile.placement.x;
+      const cz = tile.placement.z;
+      const start = tiles.shardSwap.fragmentPositions().slice(-launched);
+      run(sim, 0.25);
+      const moved = tiles.shardSwap.fragmentPositions().slice(-launched);
+      const outward = moved.every((m, i) => Math.hypot(m.x - cx, m.z - cz) > Math.hypot(start[i].x - cx, start[i].z - cz) + 0.05);
+      t.check(`${c.name}: 파편이 outwardDir로 바깥으로 튐`, outward, moved.map((m) => Math.hypot(m.x - cx, m.z - cz).toFixed(2)).join('/'));
+      t.check(`${c.name}: 파편이 위로 튐`, moved.some((m, i) => m.y > start[i].y + 0.05));
+      const st = tiles.instanceState(tile);
+      t.check(`${c.name}: 완파 뒤 통합본·조각 모두 사라짐 (토양 노출)`, !st.visible && !st.swapped);
+      const ev = sim.cleared.find((e) => e.tileId === tile.nodeId);
+      t.check(`${c.name}: TileClearedEvent(canGrowGrass true) → CLEARED_SOIL`, !!ev && ev.canGrowGrass && sim.ex.tileRegistry.get(tile.nodeId)!.surfaceState === 'CLEARED_SOIL');
+    }
+    run(sim, D.fragmentLifetimeSec + D.fragmentFadeSec + 0.1);
+    t.equal('파편 수명 뒤 정리 (물리 물체 0)', tiles.shardSwap.fragmentCount, 0);
+    t.equal('스왑된 돌 = 지금 피해 입은 돌만 (완파 뒤 0)', tiles.shardSwap.swappedCount, 0);
+  });
+  return finishTest('8', '체력 비율 10단계 파괴 (stage 수식 · 지연 조각 스왑 · 벌어짐/기울기 · 잔열 · 완파 물리 파편)', t);
+}
+
 export async function runOverhaulVerification(output: Pick<ILogger, 'info' | 'error'> = console): Promise<VerificationReport> {
   await RAPIER.init();
-  const tests = [testTileCoverage(), testClimb(), testTileCleared(), testTimeline(), testJuice(), testAimAssist(), testConfigs()];
+  const tests = [testTileCoverage(), testClimb(), testTileCleared(), testTimeline(), testJuice(), testAimAssist(), testConfigs(), testTenStageDestruction()];
   return buildReport('대규모 개편: 지각 타일·일체형 해머·HUD·콘솔 유도 검증', tests, output);
 }

@@ -426,7 +426,12 @@ export class PneumaticChiselTool implements IHarvestTool {
       this.d.bus.publish('StrikeBlocked', blocked);
       return;
     }
-    this.d.vfx?.impactFlash(point, j.flashColor, j.flashIntensity, j.flashDurationSec, j.flashDistanceMeters);
+    if (result.shattered) {
+      // 완파: 순간 주황 광원 플래시 (평소 타격보다 강하고 넓게)
+      this.d.vfx?.impactFlash(point, j.flashColor, j.flashIntensity * 1.8, j.flashDurationSec * 1.6, j.flashDistanceMeters * 1.5);
+    } else {
+      this.d.vfx?.impactFlash(point, j.flashColor, j.flashIntensity, j.flashDurationSec, j.flashDistanceMeters);
+    }
     if (result.shattered) {
       this.d.arms?.triggerStrikeRecoil(arm, true);
       this.juice('shatter');
@@ -435,10 +440,18 @@ export class PneumaticChiselTool implements IHarvestTool {
     }
     this.d.arms?.triggerStrikeRecoil(arm, false);
     this.juice('crack');
-    // 단계 1~3 (Lv.1 기본 지각: 1타 75% → 1, 2타 50% → 2, 3타 25% → 3)
-    const stage = Math.min(3, Math.max(1, result.crackStage)) as 1 | 2 | 3;
+    // 연출 세기 1~3 = 정규화 단계 s(= crackStage / 단계 수)로 (노드 4단계: 1 → 1, 2 → 2, 3 → 3 / 지각 돌 10단계: 1~3 → 1, 4~6 → 2, 7~9 → 3)
+    const stageCount = result.stageCount ?? feel.crackStages;
+    const s = result.crackStage / stageCount;
+    const stage: 1 | 2 | 3 = s < 0.4 ? 1 : s < 0.7 ? 2 : 3;
     const chips = evaluateRandomCount(feel.chipCountMin, feel.chipCountMax, this.rng());
-    this.d.vfx?.strikeBurst(point, normal, chips, feel.sparkCountPerStrike, stage);
+    if (result.residualGlow === 0) {
+      // 잔열 없는 초기 균열 (지각 돌 stage 1~3): 회색 돌가루와 작은 파편만, 열기 스파크 없음
+      this.d.vfx?.strikeBurst(point, normal, chips, 0, 1);
+      this.d.vfx?.stoneDust?.(point, normal, 6);
+    } else {
+      this.d.vfx?.strikeBurst(point, normal, chips, feel.sparkCountPerStrike, stage);
+    }
     this.d.vfx?.shockwaveRing?.(point, j.shockwaveRingRadiusMeters, j.shockwaveRingDurationSec, stage);
     this.d.audio?.playChiselStrike(stage);
   }
@@ -468,7 +481,7 @@ export class PneumaticChiselTool implements IHarvestTool {
 
   private shatterNode(node: HarvestTarget, point: THREE.Vector3): void {
     const j = this.cfg.impactJuice;
-    this.d.shards.burst({ basePosition: node.basePosition, radius: node.type.radiusMeters, height: node.type.heightMeters, material: node.shardMaterial });
+    this.d.shards.burst({ basePosition: node.basePosition, radius: node.type.radiusMeters, height: node.type.heightMeters, material: node.shardMaterial, count: node.shatterDebrisCount });
     this.d.vfx?.shatterBurst(node.basePosition, node.type.radiusMeters, node.type.heightMeters, j.shatterEmberCount, j.shatterDustCount);
     this.d.vfx?.shockwaveRing?.(point, j.shatterDustRingRadiusMeters, j.shockwaveRingDurationSec * 1.6, 4);
     this.d.audio?.playNodeShatter();

@@ -84,6 +84,155 @@ export class CrustPbrMaterialFactory {
   }
 }
 
+export interface ShardCrackMaterialParams {
+  /** 잔열 색 (#FF4500). */
+  readonly glowColor: string;
+  /** 잔열 시작·최대 단계 계수 (0.4, 0.9): glow = s < start ? 0 : smoothstep(start, full, s). */
+  readonly glowStartFactor: number;
+  readonly glowFullFactor: number;
+}
+
+/**
+ * 하위 조각(Sub-Shard) 재질: 돌 재질과 같은 이미지 PBR + onBeforeCompile로 표면 자체를 파는 10단계 균열.
+ * - aDamage = s (0 ~ 1, 0.1 단위): 타격점(aHitPointLocal) 중심 방사형·지그재그 균열 거리장의 길이·폭·가지 수·파임 깊이가 s로 커진다.
+ * - Normal Perturbation: 균열 깊이장의 기울기로 법선을 균열 중심 쪽으로 꺾어, 태양광이 깨진 모서리에 실제 하이라이트·음영을 만든다 (데칼 없음).
+ * - 잔열: s < glowStart(stage 1~3)는 어두운 파임(AO)만, 그 위로 smoothstep(glowStart, glowFull, s)만큼 균열 가장 깊은 바닥선과
+ *   벌어진 절단면 아래쪽에서만 #FF4500이 올라온다.
+ * 돌 재질(CrustTileMaterial)과 같은 밝기·명도 변조·단서 색을 써서 통합 돌 ↔ 조각 스왑이 티 나지 않는다.
+ */
+export function createShardCrackMaterial(p: ShardCrackMaterialParams): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ name: 'VolcanicCrustShard' });
+  material.color.setRGB(1.75, 1.76, 1.86);
+  CrustPbrMaterialFactory.apply(material);
+  const uniforms = {
+    uGlowColor: { value: new THREE.Color(p.glowColor) },
+    uGlowStart: { value: p.glowStartFactor },
+    uGlowFull: { value: p.glowFullFactor },
+    uSulfur: { value: new THREE.Color('#D4BE2A') },
+    uRust: { value: new THREE.Color('#5E3A26') },
+  };
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        attribute float aDamage;
+        attribute vec2 aHitPointLocal;
+        attribute vec4 aStone;
+        attribute vec3 aFace;
+        varying vec2 vShardLocal;
+        varying vec3 vFace;
+        flat varying float vDamage;
+        flat varying vec2 vHitLocal;
+        flat varying vec4 vStone;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `#include <begin_vertex>
+        vShardLocal = position.xz;
+        vFace = aFace;
+        vDamage = aDamage;
+        vHitLocal = aHitPointLocal;
+        vStone = aStone;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        uniform vec3 uGlowColor;
+        uniform float uGlowStart;
+        uniform float uGlowFull;
+        uniform vec3 uSulfur;
+        uniform vec3 uRust;
+        varying vec2 vShardLocal;
+        varying vec3 vFace;
+        flat varying float vDamage;
+        flat varying vec2 vHitLocal;
+        flat varying vec4 vStone;
+        float sHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float sNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(sHash(i), sHash(i + vec2(1, 0)), f.x), mix(sHash(i + vec2(0, 1)), sHash(i + vec2(1, 1)), f.x), f.y);
+        }
+        // 균열 깊이장 (0 = 멀쩡, 1 = 가장 깊은 바닥선). s = 정규화 단계, R = 돌 반경
+        // 주 균열 수 3 → 7, 길이 0.3R → 1.25R, 폭 2 → 11mm, 가지(s ≥ 0.2부터)·타격점 파임이 s로 커진다
+        float crackDepth(vec2 p, vec2 hit, float s, float R, float seed) {
+          if (s < 0.05) return 0.0;
+          vec2 d = p - hit;
+          float r = length(d);
+          float a = atan(d.y, d.x);
+          float spokes = 3.0 + floor(s * 4.0 + fract(seed * 7.13) * 0.99);
+          float zig = (sNoise(vec2(r * 38.0, seed * 3.0)) - 0.5) * 0.55 + (sNoise(vec2(r * 95.0, seed * 5.0 + 3.0)) - 0.5) * 0.25;
+          float f = fract(a / 6.2831853 * spokes + seed + zig * 0.5);
+          float lineDist = abs(f - 0.5) * 6.2831853 / spokes * max(r, 0.015);
+          float reach = R * (0.3 + 0.95 * s);
+          float along = clamp(r / reach, 0.0, 1.0);
+          float width = (0.002 + 0.009 * s) * (1.0 - 0.6 * along);
+          float fade = 1.0 - smoothstep(0.7, 1.0, along);
+          float main = (1.0 - smoothstep(0.0, width, lineDist)) * fade;
+          float bs = smoothstep(0.15, 0.6, s);
+          float f2 = fract(a / 6.2831853 * spokes * 2.0 + seed * 1.7 + zig * 0.8);
+          float branchDist = abs(f2 - 0.5) * 6.2831853 / (spokes * 2.0) * max(r, 0.015);
+          float branchFade = (1.0 - smoothstep(0.35, 0.75, along)) * smoothstep(0.03, 0.08, r) * bs;
+          float branch = (1.0 - smoothstep(0.0, width * 0.7, branchDist)) * branchFade;
+          float pit = (1.0 - smoothstep(0.0, 0.01 + 0.03 * s, r)) * smoothstep(0.05, 0.25, s);
+          return max(max(main, branch * 0.75), pit * 0.85);
+        }
+        float residualGlow(float s) { return s < uGlowStart ? 0.0 : smoothstep(uGlowStart, uGlowFull, s); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        float shardSeed = fract(vStone.y * 31.0);
+        float shardTop = vFace.x;
+        float shardDepth = crackDepth(vShardLocal, vHitLocal, vDamage, vStone.x, shardSeed) * shardTop;
+        {
+          float cue = vStone.w;
+          vec3 c = diffuseColor.rgb * vStone.z;
+          // 옆면·절단면(쪼개진 단면)은 어둡게, 아래로 갈수록 더 (돌 재질과 같은 식)
+          c *= mix(0.42 + 0.44 * vFace.z * 0.45, 1.0, shardTop);
+          if (cue > 0.5 && cue < 1.5) c = mix(c, uRust, smoothstep(0.55, 0.85, sNoise(vShardLocal * 6.0 + shardSeed * 31.0)) * 0.5 * shardTop);
+          if (cue > 1.5 && cue < 2.5) c *= 0.82;
+          if (cue > 2.5 && cue < 3.5) c = mix(c, vec3(0.16, 0.07, 0.05), 0.22);
+          if (cue > 3.5) c = mix(c, uSulfur * 0.5, (0.25 + 0.25 * sNoise(vShardLocal * 5.0 + shardSeed * 31.0)) * shardTop);
+          // 균열 파임: 깊을수록 어두운 암석 그늘 (AO)
+          c *= 1.0 - shardDepth * (0.55 + 0.3 * vDamage);
+          diffuseColor.rgb = c;
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        /* glsl */ `#include <normal_fragment_maps>
+        if (vDamage > 0.05 && shardTop > 0.5) {
+          // 깊이장 기울기 → 높이장 y = −depth·k 의 법선 (∂depth/∂x·k, 1, ∂depth/∂z·k): 균열 벽이 중심 쪽으로 꺾인다
+          float e = 0.0025;
+          float dx = crackDepth(vShardLocal + vec2(e, 0.0), vHitLocal, vDamage, vStone.x, shardSeed) - crackDepth(vShardLocal - vec2(e, 0.0), vHitLocal, vDamage, vStone.x, shardSeed);
+          float dz = crackDepth(vShardLocal + vec2(0.0, e), vHitLocal, vDamage, vStone.x, shardSeed) - crackDepth(vShardLocal - vec2(0.0, e), vHitLocal, vDamage, vStone.x, shardSeed);
+          float k = (0.004 + 0.006 * vDamage) / (2.0 * e);
+          vec3 bend = (viewMatrix * vec4(dx * k, 0.0, dz * k, 0.0)).xyz;
+          normal = normalize(normal + bend);
+        }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `#include <emissivemap_fragment>
+        {
+          float glow = residualGlow(vDamage);
+          // 균열 가장 깊은 바닥선만 (얕은 가장자리는 어둡게 남는다)
+          float core = smoothstep(0.72, 1.0, shardDepth);
+          totalEmissiveRadiance += uGlowColor * core * glow * 1.8;
+          // 벌어진 3D 틈새 바닥: 절단면 아래쪽에서만
+          float gapFloor = vFace.y * (1.0 - smoothstep(0.15, 0.55, vFace.z));
+          totalEmissiveRadiance += uGlowColor * gapFloor * glow * 1.4;
+        }`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.97, roughnessFactor, step(0.5, vFace.x));');
+  };
+  material.customProgramCacheKey = () => 'volcanic-crust-shard-v1';
+  return material;
+}
+
 function makeCanvas(fill: readonly [number, number, number]): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = DERIVED_SIZE;

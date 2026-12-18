@@ -61,6 +61,41 @@ export interface CrustTileConfig {
   readonly zoneDistribution: Readonly<Record<string, Readonly<Record<string, number>>>>;
   readonly specialClusterChance: number;
   readonly seed: number;
+  readonly destruction: CrustDestructionConfig;
+}
+
+/**
+ * 체력 비율 10% 단위 10단계 파괴 (원본 수식의 계수). 단계 s = stage / stageCount.
+ * spread = maxSpread · s^spreadExponent, tilt = maxTiltDeg · s^tiltExponent, 잔열 = smoothstep(glowStart, glowFull, s) (s ≥ glowStart).
+ */
+export interface CrustDestructionConfig {
+  readonly stageCount: number;
+  readonly maxSpreadMeters: number;
+  readonly spreadExponent: number;
+  readonly maxTiltDeg: number;
+  readonly tiltExponent: number;
+  readonly glowStartFactor: number;
+  readonly glowFullFactor: number;
+  readonly glowColor: string;
+  /** 이 단계 이하: 잔열 없음, 회색 돌가루·작은 파편만. */
+  readonly dustOnlyMaxStage: number;
+  /** 이 단계부터: 벌어진 틈에서 열기 연기·불티 (빈도 ∝ s). */
+  readonly smokeMinStage: number;
+  /** 이 단계부터: 타격 시 조각이 크게 덜그럭거린다 (완파 직전 신호). */
+  readonly rattleMinStage: number;
+  readonly rattleAmplitudeMeters: number;
+  readonly rattleTiltDeg: number;
+  /** 하위 조각끼리의 실금 폭 (다각형을 이만큼 안으로 줄인다). */
+  readonly shardSeamGapMeters: number;
+  /** 완파: 조각 물리 파편의 바깥·위 속도, 회전 상한, 수명·축소 시간. */
+  readonly fragmentOutwardSpeed: number;
+  readonly fragmentUpSpeed: number;
+  readonly fragmentSpinMax: number;
+  readonly fragmentLifetimeSec: number;
+  readonly fragmentFadeSec: number;
+  /** 완파 때 조각과 함께 튀는 소형 파편 수 범위. */
+  readonly extraDebrisMin: number;
+  readonly extraDebrisMax: number;
 }
 
 const SURFACES = ['CLEARED_SOIL', 'EXPOSED_RUIN_FLOOR'] as const;
@@ -134,6 +169,7 @@ export function parseCrustTileConfig(raw: unknown): CrustTileConfig {
     zoneDistribution,
     specialClusterChance: v.number(r.specialClusterChance, 'specialClusterChance', 0, 1),
     seed: v.number(r.seed, 'seed', 0, 2 ** 31),
+    destruction: parseDestruction(v, v.section(r.destruction, 'destruction')),
   };
 
   const gr = config.grid;
@@ -147,6 +183,38 @@ export function parseCrustTileConfig(raw: unknown): CrustTileConfig {
 
   v.finish('volcanic_crust_tiles.config.json');
   return deepFreeze(config);
+}
+
+function parseDestruction(v: ConfigValidator, d: Record<string, unknown>): CrustDestructionConfig {
+  const n = (key: string, min: number, max: number) => v.number(d[key], `destruction.${key}`, min, max);
+  const out: CrustDestructionConfig = {
+    stageCount: n('stageCount', 2, 100),
+    maxSpreadMeters: n('maxSpreadMeters', 0, 0.5),
+    spreadExponent: n('spreadExponent', 0.1, 10),
+    maxTiltDeg: n('maxTiltDeg', 0, 45),
+    tiltExponent: n('tiltExponent', 0.1, 10),
+    glowStartFactor: n('glowStartFactor', 0, 1),
+    glowFullFactor: n('glowFullFactor', 0, 1),
+    glowColor: v.string(d.glowColor, 'destruction.glowColor'),
+    dustOnlyMaxStage: n('dustOnlyMaxStage', 0, 100),
+    smokeMinStage: n('smokeMinStage', 1, 100),
+    rattleMinStage: n('rattleMinStage', 1, 100),
+    rattleAmplitudeMeters: n('rattleAmplitudeMeters', 0, 0.2),
+    rattleTiltDeg: n('rattleTiltDeg', 0, 30),
+    shardSeamGapMeters: n('shardSeamGapMeters', 0, 0.02),
+    fragmentOutwardSpeed: n('fragmentOutwardSpeed', 0, 20),
+    fragmentUpSpeed: n('fragmentUpSpeed', 0, 20),
+    fragmentSpinMax: n('fragmentSpinMax', 0, 60),
+    fragmentLifetimeSec: n('fragmentLifetimeSec', 0.1, 30),
+    fragmentFadeSec: n('fragmentFadeSec', 0.01, 5),
+    extraDebrisMin: n('extraDebrisMin', 0, 64),
+    extraDebrisMax: n('extraDebrisMax', 0, 64),
+  };
+  if (!Number.isInteger(out.stageCount)) v.issues.push('destruction.stageCount: 정수여야 합니다');
+  if (out.glowStartFactor >= out.glowFullFactor) v.issues.push('destruction: glowStartFactor < glowFullFactor여야 합니다');
+  if (out.extraDebrisMin > out.extraDebrisMax) v.issues.push('destruction: extraDebrisMin ≤ extraDebrisMax여야 합니다');
+  if (!(out.dustOnlyMaxStage < out.smokeMinStage && out.smokeMinStage <= out.rattleMinStage && out.rattleMinStage < out.stageCount)) v.issues.push('destruction: dustOnlyMaxStage < smokeMinStage ≤ rattleMinStage < stageCount여야 합니다');
+  return out;
 }
 
 let cached: CrustTileConfig | null = null;

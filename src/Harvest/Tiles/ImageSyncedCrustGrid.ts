@@ -1,6 +1,182 @@
 import * as THREE from 'three';
-import { insetPolygon } from '../../World/Terrain/CrustTileLayout.ts';
+import type { LavaCrustCellTemplate, LavaCrustSubShard } from '../../Data/Configs/LavaCrustCellsConfig.ts';
+import { insetPolygon, polygonArea } from '../../World/Terrain/CrustTileLayout.ts';
 import type { CrustTilePlacement } from '../../World/Terrain/CrustTileLayout.ts';
+
+/** 하위 조각 하나의 로컬 윤곽 (돌 중심 기준 x, z m). */
+export interface ShardLocalShape {
+  /** 바깥 변은 돌 틈(seamGap), 절단 변은 실금(cutGap/2)만큼 줄인 다각형. */
+  readonly polygon: number[];
+  /** 넓이 무게중심 (로컬 x, z). */
+  readonly centroid: readonly [number, number];
+  /** 돌 원래 윤곽 (줄이지 않음, 절단면 판정용). */
+  readonly stoneOutline: number[];
+}
+
+/**
+ * 템플릿 uv 조각 → 돌 로컬 다각형. 로컬 (x, z) = ((u − uc)·P, −(v − vc)·P) (돌 윗면 UV와 같은 변환).
+ * 돌 윤곽 위의 변은 seamGap(이웃 돌과의 틈), 안쪽 절단 변은 cutGap/2만 줄여 조각끼리 실금 하나로 맞물리게 한다.
+ */
+export function shardLocalShape(template: LavaCrustCellTemplate, shard: LavaCrustSubShard, patchSizeMeters: number, seamGapMeters: number, cutGapMeters: number): ShardLocalShape {
+  const [uc, vc] = template.uvCenter;
+  const P = patchSizeMeters;
+  const toLocal = (pts: readonly (readonly [number, number])[]): number[] => pts.flatMap(([u, v]) => [(u - uc) * P, -(v - vc) * P]);
+  const stoneOutline = toLocal(template.uvVertices);
+  const raw = toLocal(shard.uvVertices);
+  const n = raw.length / 2;
+  const gaps: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const mx = (raw[i * 2] + raw[j * 2]) * 0.5;
+    const mz = (raw[i * 2 + 1] + raw[j * 2 + 1]) * 0.5;
+    gaps.push(distanceToOutline(mx, mz, stoneOutline) > 2e-3 ? cutGapMeters * 0.5 : seamGapMeters);
+  }
+  const polygon = insetPolygonVariable(raw, gaps);
+  return { polygon, centroid: polygonCentroid(polygon), stoneOutline };
+}
+
+export interface ShardGeometryOptions {
+  readonly patchSizeMeters: number;
+  readonly sinkMeters: number;
+  readonly bevelThicknessMeters: number;
+  readonly bevelSizeMeters: number;
+  readonly sideUvCenter: readonly [number, number];
+}
+
+/**
+ * 하위 조각 하나를 THREE.ExtrudeGeometry로 압출 (돌 로컬 좌표, y = 0이 흙 바닥).
+ * 윗면은 베벨 1단(bevelThickness·bevelSize, bevelSegments 1) 뒤 원본 (u, v) 100% 일치, 옆면·절단면은 이미지 속 어두운 현무암 속살 영역.
+ * 셰이더 속성: aDamage(정규화 단계 s), aHitPointLocal(최초 타격점 로컬 x, z), aStone(반경·시드·명도·단서), aFace(윗면 1/옆면 0, 절단면 1/0, 높이 비율).
+ */
+export function buildShardGeometry(shape: ShardLocalShape, placement: CrustTilePlacement, template: LavaCrustCellTemplate, o: ShardGeometryOptions): THREE.BufferGeometry {
+  const height = placement.heightMeters;
+  const bt = Math.min(o.bevelThicknessMeters, height * 0.4);
+  const inner = insetPolygon(shape.polygon, o.bevelSizeMeters);
+  // shape 좌표 (x, y) = (로컬 x, −로컬 z): rotateX(−90°)가 (x, y, z) → (x, z, −y)로 돌려 압출축이 위(+y)가 된다
+  const contour = Array.from({ length: inner.length / 2 }, (_, i) => new THREE.Vector2(inner[i * 2], -inner[i * 2 + 1]));
+  const depth = Math.max(0.005, height + o.sinkMeters - 2 * bt);
+  const geometry = new THREE.ExtrudeGeometry(new THREE.Shape(contour), {
+    depth,
+    bevelEnabled: true,
+    bevelThickness: bt,
+    bevelSize: o.bevelSizeMeters,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(0, -o.sinkMeters + bt, 0);
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const nor = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  const count = pos.count;
+  const uv = new Float32Array(count * 2);
+  const face = new Float32Array(count * 3);
+  const P = o.patchSizeMeters;
+  const [uc, vc] = template.uvCenter;
+  const [su, sv] = o.sideUvCenter;
+  const bottom = -o.sinkMeters;
+  for (let t = 0; t < count; t += 3) {
+    // 삼각형 단위: 위를 보면 윗면(이미지 uv), 아니면 옆면; 옆면 중 돌 원래 윤곽에서 떨어진 면 = 절단면(쪼개진 단면)
+    const ny = (nor.getY(t) + nor.getY(t + 1) + nor.getY(t + 2)) / 3;
+    const top = ny > 0.35 ? 1 : 0;
+    const cx = (pos.getX(t) + pos.getX(t + 1) + pos.getX(t + 2)) / 3;
+    const cz = (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3;
+    // 바깥 옆면은 돌 틈(seamGap 6mm)만큼 원래 윤곽에서 떨어져 있으므로, 그보다 충분히 안쪽(12mm 초과)만 절단면
+    const cut = !top && distanceToOutline(cx, cz, shape.stoneOutline) > 0.012 ? 1 : 0;
+    for (let k = t; k < t + 3; k++) {
+      const x = pos.getX(k);
+      const y = pos.getY(k);
+      const z = pos.getZ(k);
+      if (top) {
+        uv[k * 2] = uc + x / P;
+        uv[k * 2 + 1] = vc - z / P;
+      } else {
+        uv[k * 2] = su + (((((x * 0.7 + z * 0.3) / P) % 0.06) + 0.06) % 0.06) - 0.03;
+        uv[k * 2 + 1] = sv - (height - y) / P;
+      }
+      face[k * 3] = top;
+      face[k * 3 + 1] = cut;
+      face[k * 3 + 2] = Math.min(1, Math.max(0, (y - bottom) / (height - bottom)));
+    }
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setAttribute('aFace', new THREE.BufferAttribute(face, 3));
+  geometry.setAttribute('aDamage', new THREE.BufferAttribute(new Float32Array(count), 1));
+  geometry.setAttribute('aHitPointLocal', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  geometry.setAttribute('aStone', new THREE.BufferAttribute(new Float32Array(count * 4), 4));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/** 점에서 닫힌 다각형 윤곽(x, z 쌍)까지 최단 거리. */
+export function distanceToOutline(x: number, z: number, poly: readonly number[]): number {
+  const n = poly.length / 2;
+  let best = Infinity;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const ax = poly[i * 2];
+    const az = poly[i * 2 + 1];
+    const ex = poly[j * 2] - ax;
+    const ez = poly[j * 2 + 1] - az;
+    const s = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / Math.max(1e-12, ex * ex + ez * ez)));
+    best = Math.min(best, Math.hypot(ax + ex * s - x, az + ez * s - z));
+  }
+  return best;
+}
+
+export function polygonCentroid(poly: readonly number[]): [number, number] {
+  const n = poly.length / 2;
+  let a = 0;
+  let cx = 0;
+  let cz = 0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const c = poly[i * 2] * poly[j * 2 + 1] - poly[j * 2] * poly[i * 2 + 1];
+    a += c;
+    cx += (poly[i * 2] + poly[j * 2]) * c;
+    cz += (poly[i * 2 + 1] + poly[j * 2 + 1]) * c;
+  }
+  if (Math.abs(a) < 1e-12) return [poly[0], poly[1]];
+  return [cx / (3 * a), cz / (3 * a)];
+}
+
+/** 변마다 다른 거리로 안쪽으로 미는 insetPolygon (바깥 변 = 돌 틈, 절단 변 = 실금). */
+function insetPolygonVariable(poly: readonly number[], gaps: readonly number[]): number[] {
+  const n = poly.length / 2;
+  const sign = polygonArea(poly) >= 0 ? 1 : -1;
+  const lines = Array.from({ length: n }, (_, i) => {
+    const ax = poly[i * 2];
+    const az = poly[i * 2 + 1];
+    let dx = poly[((i + 1) % n) * 2] - ax;
+    let dz = poly[((i + 1) % n) * 2 + 1] - az;
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    return { px: ax - dz * gaps[i] * sign, pz: az + dx * gaps[i] * sign, dx, dz };
+  });
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const L1 = lines[(i - 1 + n) % n];
+    const L2 = lines[i];
+    const den = L1.dx * L2.dz - L1.dz * L2.dx;
+    if (Math.abs(den) < 1e-3) {
+      out.push(L2.px, L2.pz);
+      continue;
+    }
+    const t = ((L2.px - L1.px) * L2.dz - (L2.pz - L1.pz) * L2.dx) / den;
+    let x = L1.px + L1.dx * t;
+    let z = L1.pz + L1.dz * t;
+    const d = Math.max(gaps[i], gaps[(i - 1 + n) % n]);
+    const ox = poly[i * 2];
+    const oz = poly[i * 2 + 1];
+    const m = Math.hypot(x - ox, z - oz);
+    if (m > 3 * d && m > 0) {
+      x = ox + ((x - ox) * 3 * d) / m;
+      z = oz + ((z - oz) * 3 * d) / m;
+    }
+    out.push(x, z);
+  }
+  return out;
+}
 
 export interface StoneGeometryOptions {
   /** 패치 한 장(UV 0~1)의 월드 크기. */

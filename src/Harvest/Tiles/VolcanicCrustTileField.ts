@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import type { Vec3Like } from '../../Core/Contracts/CommonTypes.ts';
 import type { HitResult, StrikePayload } from '../../Core/Contracts/HarvestTypes.ts';
-import { evaluateCrackStage } from '../../Core/Formulas/HarvestFormulas.ts';
+import { evaluateDamageStage, evaluateResidualGlow, evaluateStageFactor } from '../../Core/Formulas/HarvestFormulas.ts';
 import { GROUPS_BREAKABLE_NODE } from '../../Core/Physics/CollisionGroups.ts';
 import { findCrustTileType } from '../../Data/Configs/CrustTileConfig.ts';
 import type { CrustTileConfig, CrustTileTypeConfig } from '../../Data/Configs/CrustTileConfig.ts';
@@ -17,13 +17,12 @@ import type { CrustStoneLayout, CrustTilePlacement } from '../../World/Terrain/C
 import type { HarvestTarget, HarvestTargetKind, HarvestTargetSource } from '../Nodes/HarvestTarget.ts';
 import { createCrustTileMaterial, CrustCellTextures, TILE_CUE_CODE } from './CrustTileMaterial.ts';
 import { CrustMineralProps } from './CrustMineralProps.ts';
+import { CrustShardSwap } from './CrustShardSwap.ts';
 import { ImageSyncedCrustGrid } from './ImageSyncedCrustGrid.ts';
 import type { CrustTileUniforms } from './CrustTileMaterial.ts';
 
 type RapierModule = typeof RAPIER;
 
-/** 균열 단계별 열압 발광 목표 (0타~3타). 4타는 파괴. */
-const STAGE_HEAT: readonly number[] = [0, 0.25, 1.0, 2.0];
 const VISUAL_LAMBDA = 16;
 
 export interface CrustTileSquashParams {
@@ -132,9 +131,9 @@ export class CrustTile implements HarvestTarget {
   }
 
   applyStrike(payload: StrikePayload): HitResult {
-    if (this.shattered) return { nodeId: this.nodeId, damageApplied: 0, remainingDurability: 0, crackStage: this.field.crackStages, blockedByTier: false, shattered: false };
+    if (this.shattered) return { nodeId: this.nodeId, damageApplied: 0, remainingDurability: 0, crackStage: this.field.stageCount, blockedByTier: false, shattered: false, stageCount: this.field.stageCount };
     if (payload.toolTier < this.type.requiredToolTier) {
-      return { nodeId: this.nodeId, damageApplied: 0, remainingDurability: this.durability, crackStage: this.stage, blockedByTier: true, shattered: false };
+      return { nodeId: this.nodeId, damageApplied: 0, remainingDurability: this.durability, crackStage: this.stage, blockedByTier: true, shattered: false, stageCount: this.field.stageCount };
     }
     if (this.stage === 0) {
       // 첫 타격점: 균열의 시작점 (셀 안쪽 70%로 묶는다)
@@ -151,7 +150,8 @@ export class CrustTile implements HarvestTarget {
     }
     const before = this.durability;
     this.durability = Math.max(0, this.durability - Math.max(0, payload.damage));
-    this.stage = evaluateCrackStage(this.durability / this.type.maxDurability, this.field.crackStages);
+    // 체력 비율 10% 단위 (타격 횟수와 무관): 업그레이드로 2타에 깨지든 10타에 깨지든 같은 식
+    this.stage = evaluateDamageStage(this.durability, this.type.maxDurability, this.field.stageCount);
     const shatteredNow = this.durability <= 0;
     if (shatteredNow) {
       this.shattered = true;
@@ -160,13 +160,41 @@ export class CrustTile implements HarvestTarget {
     } else {
       this.field.punch(this);
     }
-    return { nodeId: this.nodeId, damageApplied: before - this.durability, remainingDurability: this.durability, crackStage: this.stage, blockedByTier: false, shattered: shatteredNow };
+    return {
+      nodeId: this.nodeId,
+      damageApplied: before - this.durability,
+      remainingDurability: this.durability,
+      crackStage: this.stage,
+      blockedByTier: false,
+      shattered: shatteredNow,
+      stageCount: this.field.stageCount,
+      residualGlow: this.residualGlow,
+    };
   }
 
-  /** 균열 단계의 셰이더 목표 [균열 단계 0~3, 열압]. */
+  /** 정규화 단계 계수 s = stage / 10 (셰이더 aDamage). */
+  get damageFactor(): number {
+    return evaluateStageFactor(this.stage, this.field.stageCount);
+  }
+
+  /** 잔열 발광 0 ~ 1 = s < 0.4 ? 0 : smoothstep(0.4, 0.9, s). */
+  get residualGlow(): number {
+    const d = this.field.destruction;
+    return evaluateResidualGlow(this.damageFactor, d.glowStartFactor, d.glowFullFactor);
+  }
+
+  get cueCode(): number {
+    return TILE_CUE_CODE[this.tileType.cue];
+  }
+
+  /** 완파 때 도구가 더할 소형 파편 수 (6~8). 돌 자체의 3~4조각은 필드가 물리 파편으로 날린다. */
+  get shatterDebrisCount(): number {
+    return this.field.debrisCountFor(this);
+  }
+
+  /** 화면 상태 목표 [정규화 단계 s, 잔열]. */
   get stageTarget(): readonly [number, number] {
-    const s = Math.min(3, this.stage);
-    return [s, STAGE_HEAT[s]];
+    return [this.damageFactor, this.residualGlow];
   }
 }
 
@@ -196,6 +224,11 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
   readonly root = new THREE.Group();
   readonly tileSize: number;
   readonly crackStages: number;
+  /** 지각 돌 파괴 단계 수 (10: 체력 10% 단위). */
+  readonly stageCount: number;
+  readonly destruction: CrustTileConfig['destruction'];
+  /** 지연 조각 스왑 (피해 입은 돌만 3~4조각 메시 → 완파 때 Rapier 파편). */
+  readonly shardSwap: CrustShardSwap;
   readonly registry: VolcanicTileGridRegistry;
   readonly stones: CrustStoneLayout;
 
@@ -228,11 +261,15 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
   private readonly clusterCache = new Map<string, { cleared: number; heads: CrustTile[] }>();
   /** 1m 칸 공간 해시 (반경 조회). */
   private readonly buckets = new Map<number, CrustTile[]>();
+  private readonly debrisCount = new Map<CrustTile, number>();
+  private lastShatterPiecesCount = 0;
 
   constructor(o: CrustTileFieldOptions) {
     this.world = o.world;
     this.registry = o.registry;
     this.crackStages = o.crackStages;
+    this.stageCount = o.config.destruction.stageCount;
+    this.destruction = o.config.destruction;
     this.squash = o.squash;
     this.visuals = o.visuals ?? true;
     const g = o.config.grid;
@@ -252,8 +289,18 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
 
     let material: THREE.MeshStandardMaterial | null = null;
     let grid: ImageSyncedCrustGrid | null = null;
+    const biggest = o.stones.cells.reduce((a, b) => (b.areaRatio > a.areaRatio ? b : a));
+    this.shardSwap = new CrustShardSwap({
+      rapier: R,
+      world: o.world,
+      destruction: o.config.destruction,
+      cells: o.stones.cells,
+      geometry: { patchSizeMeters: g.patchSizeMeters, sinkMeters: g.sinkMeters, bevelThicknessMeters: g.bevelThicknessMeters, bevelSizeMeters: g.bevelSizeMeters, sideUvCenter: biggest.uvCenter },
+      seamGapMeters: g.seamGapMeters,
+      visuals: this.visuals,
+    });
+    this.root.add(this.shardSwap.root, this.shardSwap.fragmentRoot);
     if (this.visuals) {
-      const biggest = o.stones.cells.reduce((a, b) => (b.areaRatio > a.areaRatio ? b : a));
       grid = new ImageSyncedCrustGrid({
         patchSizeMeters: g.patchSizeMeters,
         sinkMeters: g.sinkMeters,
@@ -457,10 +504,28 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
   }
 
   /** 검증·디버그: 셀 화면 상태. crack = 균열 단계 0~3 (부드럽게), heave = 3타 들썩임. */
-  instanceState(tile: CrustTile): { visible: boolean; scaleY: number; crack: number; heat: number; highlight: number; heave: number } {
-    let visible = !tile.isShattered;
-    if (this.textures) visible = (this.textures.hit.image.data as Float32Array)[tile.cellIndex * 4 + 3] > 0.5;
-    return { visible, scaleY: tile.squash, crack: tile.crackVis, heat: tile.heatVis, highlight: tile.highlightVis, heave: tile.heaveVis };
+  instanceState(tile: CrustTile): { visible: boolean; mergedVisible: boolean; swapped: boolean; scaleY: number; crack: number; heat: number; highlight: number; heave: number } {
+    let mergedVisible = !tile.isShattered && !this.shardSwap.has(tile);
+    if (this.textures) mergedVisible = (this.textures.hit.image.data as Float32Array)[tile.cellIndex * 4 + 3] > 0.5;
+    const swapped = this.shardSwap.has(tile);
+    return { visible: mergedVisible || swapped, mergedVisible, swapped, scaleY: tile.squash, crack: tile.crackVis, heat: tile.heatVis, highlight: tile.highlightVis, heave: tile.heaveVis };
+  }
+
+  /** 검증·디버그: 하위 조각 상태 (벌어짐·기울기 현재값과 수식 목표값). */
+  shardState(tile: CrustTile): ReturnType<CrustShardSwap['stateOf']> {
+    return this.shardSwap.stateOf(tile);
+  }
+
+  /** 마지막 완파에서 물리 파편으로 날린 하위 조각 수. */
+  get lastShatterPieces(): number {
+    return this.lastShatterPiecesCount;
+  }
+
+  /** @internal 완파 때 도구가 더할 소형 파편 수 (돌마다 한 번 굴려 고정). */
+  debrisCountFor(tile: CrustTile): number {
+    let n = this.debrisCount.get(tile);
+    if (n === undefined) this.debrisCount.set(tile, (n = this.shardSwap.rollExtraDebris()));
+    return n;
   }
 
   ruinPlateVisible(tile: CrustTile): boolean {
@@ -471,9 +536,9 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
     return this.scl.x > 1e-4;
   }
 
-  /** 3타 열기 연기·불씨가 지금 나오는 셀 수 (검증용). */
+  /** stage 6~9 열기 연기·불티가 지금 나오는 돌 수 (검증용). */
   get smokingCount(): number {
-    return this.heatSmoke?.activeCount ?? [...this.active].filter((t) => t.crackStage >= 3 && !t.isShattered).length;
+    return this.heatSmoke?.activeCount ?? this.tiles.filter((t) => t.crackStage >= this.destruction.smokeMinStage && !t.isShattered).length;
   }
 
   // ───────────── 셀 → 필드 (CrustTile이 부른다) ─────────────
@@ -484,21 +549,30 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
     this.active.add(tile);
   }
 
-  /** @internal 균열 타격: 눌림 펀치 + 타격점 기록 + 3타째 연기 시작. */
+  /**
+   * @internal 균열 타격: 눌림 펀치(scaleY 0.86) + 지연 조각 스왑(stage ≥ 1: 통합본 숨기고 3~4조각) + 셰이더 단계 갱신.
+   * stage 6~9: 벌어진 틈에서 열기 연기·불티 (빈도 ∝ s).
+   */
   punch(tile: CrustTile): void {
     tile.squash = this.squash.scaleY;
     tile.squashVel = 0;
+    if (tile.crackStage >= 1) {
+      this.shardSwap.ensure(tile);
+      this.shardSwap.hit(tile);
+    }
     if (this.textures) {
       const t = this.textures;
-      t.set(t.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, tile.heaveVis, 1);
+      t.set(t.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, 0, this.shardSwap.has(tile) ? 0 : 1);
       this.dirtyHit = true;
     }
-    if (tile.crackStage >= 3) this.heatSmoke?.attach(tile);
+    if (tile.crackStage >= this.destruction.smokeMinStage) this.heatSmoke?.attach(tile, tile.damageFactor);
     this.wake(tile);
   }
 
   /** @internal 완전히 걷어냄: 셀 숨김, 콜라이더 끔, 레지스트리 갱신(TileCleared 발행), 바닥 드러냄. */
   clear(tile: CrustTile): void {
+    // 완파: 벌어져 있던 그 3~4조각이 그대로 Rapier 물리 파편으로 (한 방 완파면 그 자리에서 조각을 만들어 바로 날린다)
+    this.lastShatterPiecesCount = this.shardSwap.shatter(tile);
     tile.collider.setEnabled(false);
     this.active.delete(tile);
     tile.animating = false;
@@ -570,10 +644,9 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       tile.crackVis += (crackT - tile.crackVis) * k;
       tile.heatVis += (heatT - tile.heatVis) * k;
       tile.highlightVis += ((tile.isTargeted ? 1 : 0) - tile.highlightVis) * k;
-      // 3타: 셀이 숨 쉬듯 들썩인다 (불규칙 두 박자)
-      const heaving = tile.crackStage >= 3;
-      const heaveT = heaving ? 0.55 + 0.45 * Math.sin(timeSec * 11 + tile.placement.seed * 20) * Math.sin(timeSec * 4.3 + tile.placement.seed * 7) : 0;
-      tile.heaveVis += (heaveT - tile.heaveVis) * k;
+      // (옛 3타 셀 전체 들썩임은 하위 조각의 벌어짐·기울기·덜그럭으로 바뀌었다)
+      const heaving = false;
+      tile.heaveVis = 0;
       const sub = Math.max(1, Math.ceil(dt / (1 / 240)));
       const h = dt / sub;
       for (let s = 0; s < sub; s++) {
@@ -592,9 +665,11 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
         tile.highlightVis = tile.isTargeted ? 1 : 0;
         tile.animating = false;
       }
+      this.shardSwap.wake(tile);
       if (tex) {
-        tex.set(tex.state, tile.cellIndex, tile.crackVis, tile.heatVis, tile.highlightVis, tile.squash);
-        tex.set(tex.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, tile.heaveVis, 1);
+        // 통합본 셰이더는 무손상 돌만 그린다 (피해 입은 돌은 조각으로 스왑돼 숨김): 균열·열압 0, 조준·눌림만
+        tex.set(tex.state, tile.cellIndex, 0, 0, tile.highlightVis, tile.squash);
+        tex.set(tex.hit, tile.cellIndex, tile.hitLocalX, tile.hitLocalZ, 0, this.shardSwap.has(tile) || tile.isShattered ? 0 : 1);
         this.dirtyState = true;
         this.dirtyHit = true;
       }
@@ -608,6 +683,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
       tex.hit.needsUpdate = true;
       this.dirtyHit = false;
     }
+    this.shardSwap.update(dt);
     this.heatSmoke?.update(dt, this.timeSec);
     this.minerals?.update(timeSec);
   }
@@ -621,6 +697,7 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
     for (const t of this.tiles) this.world.removeCollider(t.collider, false);
     for (const c of this.chunks) c.mesh?.levels.forEach((l) => (l.object as THREE.Mesh).geometry.dispose());
     this.textures?.dispose();
+    this.shardSwap.dispose();
     this.tiles.length = 0;
     this.byHandle.clear();
     this.byGrid.clear();
@@ -738,7 +815,7 @@ const SMOKE_SLOTS = 10;
 const SMOKE_PUFFS = 10;
 
 /**
- * 3타(25%) 셀의 균열에서 피어오르는 열기 연기(회갈색) + 불씨(주황 점). 셀 10개 슬롯을 돌려 쓴다.
+ * stage 6~9 돌의 벌어진 틈에서 피어오르는 얇은 열기 연기(회갈색) + 상승 불티(주황 점). 빈도 ∝ s. 돌 10개 슬롯을 돌려 쓴다.
  */
 class HeatSmoke {
   readonly points: THREE.Points;
@@ -808,17 +885,22 @@ class HeatSmoke {
     return this.slots.filter((s) => s !== null).length;
   }
 
-  attach(tile: CrustTile): void {
-    if (this.slots.includes(tile)) return;
-    const slot = this.slots.indexOf(null) >= 0 ? this.slots.indexOf(null) : this.next++ % SMOKE_SLOTS;
-    this.slots[slot] = tile;
+  /** 돌 하나에 연기·불티를 붙인다 (이미 붙어 있으면 세기만 갱신). intensity = s → 켜진 퍼프 수 ∝ s (빈도). */
+  attach(tile: CrustTile, intensity: number): void {
+    let slot = this.slots.indexOf(tile);
+    if (slot < 0) {
+      slot = this.slots.indexOf(null) >= 0 ? this.slots.indexOf(null) : this.next++ % SMOKE_SLOTS;
+      this.slots[slot] = tile;
+    }
     const p = tile.placement;
+    const lit = Math.ceil(SMOKE_PUFFS * Math.min(1, Math.max(0, intensity)));
     for (let q = 0; q < SMOKE_PUFFS; q++) {
       const i = slot * SMOKE_PUFFS + q;
+      // 벌어진 틈(타격점에서 뻗은 균열·조각 사이)에서 피어오른다
       const a = q * 2.399 + p.seed * 6;
-      const r = 0.03 + (q % 3) * 0.05;
-      this.origin.setXYZ(i, p.x + tile.hitLocalX + Math.cos(a) * r, tile.topY + 0.01, p.z + tile.hitLocalZ + Math.sin(a) * r);
-      this.alive.setX(i, 1);
+      const r = 0.03 + (q % 3) * 0.06;
+      this.origin.setXYZ(i, p.x + tile.hitLocalX * 0.5 + Math.cos(a) * r, tile.topY + 0.005, p.z + tile.hitLocalZ * 0.5 + Math.sin(a) * r);
+      this.alive.setX(i, q < lit ? 1 : 0);
     }
     this.origin.needsUpdate = true;
     this.alive.needsUpdate = true;

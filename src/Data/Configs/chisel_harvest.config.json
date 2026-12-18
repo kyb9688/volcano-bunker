@@ -48,7 +48,7 @@
     "flashIntensity": 6.0,
     "flashDurationSec": 0.06,
     "flashDistanceMeters": 4.5,
-    "tileSquashScaleY": 0.84,
+    "tileSquashScaleY": 0.86,
     "tileSquashSpringHz": 7.0,
     "tileSquashDampingRatio": 0.32,
     "shatterEmberCount": 26,

@@ -85,5 +85,28 @@
     }
   },
   "specialClusterChance": 0.7,
-  "seed": 7331
+  "seed": 7331,
+  "destruction": {
+    "stageCount": 10,
+    "maxSpreadMeters": 0.042,
+    "spreadExponent": 1.6,
+    "maxTiltDeg": 8.0,
+    "tiltExponent": 1.8,
+    "glowStartFactor": 0.4,
+    "glowFullFactor": 0.9,
+    "glowColor": "#FF4500",
+    "dustOnlyMaxStage": 3,
+    "smokeMinStage": 6,
+    "rattleMinStage": 8,
+    "rattleAmplitudeMeters": 0.014,
+    "rattleTiltDeg": 3.5,
+    "shardSeamGapMeters": 0.0015,
+    "fragmentOutwardSpeed": 1.7,
+    "fragmentUpSpeed": 2.6,
+    "fragmentSpinMax": 8.0,
+    "fragmentLifetimeSec": 1.8,
+    "fragmentFadeSec": 0.45,
+    "extraDebrisMin": 6,
+    "extraDebrisMax": 8
+  }
 }

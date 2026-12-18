@@ -208,6 +208,26 @@ export class Step4ExteriorHarness {
       setTier: (powerLevel: number) => d.kit.tool.setUpgradeLevel(powerLevel, d.kit.tool.stats.speedLevel),
       target: () => d.kit.tool.currentTarget?.node.nodeId ?? null,
       strike: () => d.kit.tool.triggerPrimaryStrike(),
+      /** 10단계 파괴 점검: (x, z) 근처 일반 돌 id (가까운 순). */
+      crustStonesNear: (x: number, z: number, n = 12) =>
+        ex.tiles.all
+          .filter((t) => !t.isShattered && t.tileType.cue === 'none')
+          .map((t) => ({ id: t.nodeId, d: Math.hypot(t.placement.x - x, t.placement.z - z), x: t.placement.x, z: t.placement.z, topY: t.topY }))
+          .sort((a, b) => a.d - b.d)
+          .slice(0, n),
+      /** 10단계 파괴 점검: 돌에 피해를 직접 준다 (타격점 = 중심 + (dx, dz)). 도구 연출 없이 단계만. */
+      crustDamage: (id: string, damage: number, dx = 0.04, dz = -0.03) => {
+        const t = ex.tiles.get(id);
+        if (!t) return null;
+        const r = t.applyStrike({ damage, toolTier: 99, hitPoint: { x: t.placement.x + dx, y: t.topY, z: t.placement.z + dz }, hitNormal: { x: 0, y: 1, z: 0 }, direction: { x: 0, y: -1, z: 0 }, spreadsCracks: false, timestampSec: 0 });
+        return { stage: r.crackStage, glow: r.residualGlow, shattered: r.shattered, hp: r.remainingDurability };
+      },
+      crustState: (id: string) => {
+        const t = ex.tiles.get(id);
+        if (!t) return null;
+        return { stage: t.crackStage, s: t.damageFactor, glow: t.residualGlow, hp: t.currentDurability, instance: ex.tiles.instanceState(t), shard: ex.tiles.shardState(t) };
+      },
+      crustSwap: () => ({ swapped: ex.tiles.shardSwap.swappedCount, fragments: ex.tiles.shardSwap.fragmentCount, launched: ex.tiles.shardSwap.launchedCount, lastPieces: ex.tiles.lastShatterPieces }),
     };
     const w = window as unknown as { __volcano: Record<string, unknown> };
     w.__volcano = { ...(w.__volcano ?? {}), exterior: api };

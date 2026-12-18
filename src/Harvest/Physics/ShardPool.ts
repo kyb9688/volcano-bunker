@@ -16,6 +16,8 @@ export interface ShardSource {
   readonly radius: number;
   readonly height: number;
   readonly material: THREE.Material;
+  /** 파편 수 (없으면 설정 shardsPerNodeMin ~ Max). */
+  readonly count?: number;
 }
 
 interface Slot {
@@ -92,7 +94,7 @@ export class ShardPool {
   /** 노드 하나를 산산조각 낸다. 뿜은 파편 수를 돌려준다. */
   burst(source: ShardSource): number {
     const cfg = this.cfg;
-    const count = evaluateRandomCount(cfg.shardsPerNodeMin, cfg.shardsPerNodeMax, this.rng());
+    const count = source.count ?? evaluateRandomCount(cfg.shardsPerNodeMin, cfg.shardsPerNodeMax, this.rng());
     const sizeBase = (source.radius + source.height) * cfg.shardSizeRatio;
     for (let i = 0; i < count; i++) {
       const slot = this.acquire();

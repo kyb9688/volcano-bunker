@@ -30,11 +30,15 @@ export interface HitResult {
   readonly nodeId: string;
   readonly damageApplied: number;
   readonly remainingDurability: number;
-  /** 0~3. 3이면 파열 직전. */
+  /** 0 ~ 단계 수. 노드는 0~3(4단계), 지각 돌은 0~10(체력 10% 단위 10단계). */
   readonly crackStage: number;
   /** 도구 티어가 낮아 막혔는지. */
   readonly blockedByTier: boolean;
   readonly shattered: boolean;
+  /** crackStage의 최대값(파괴 단계). 없으면 도구 설정 impactFeel.crackStages. */
+  readonly stageCount?: number;
+  /** 잔열 발광 0 ~ 1 (지각 돌: s < 0.4 이면 0 → 회색 돌가루·작은 파편만, 열기 스파크 없음). */
+  readonly residualGlow?: number;
 }
 
 export interface MaterialDrop {

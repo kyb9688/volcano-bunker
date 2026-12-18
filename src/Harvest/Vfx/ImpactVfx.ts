@@ -269,6 +269,15 @@ export class ImpactVfx {
     }
   }
 
+  /** 잔열 없는 초기 균열(stage 1~3): 타격점에서 낮게 퍼지는 회색 돌가루. */
+  stoneDust(point: Vec3Like, normal: Vec3Like, count: number): void {
+    for (let i = 0; i < count; i++) {
+      this.hemisphere(normal, 0.35 + this.rng() * 0.5);
+      this.v.y = Math.min(this.v.y, 0.55);
+      this.dust.emit(point, this.v.clone(), 0.45 + this.rng() * 0.35, 0.035 + this.rng() * 0.035);
+    }
+  }
+
   /**
    * 파열: 재 먼지 + 주황 불씨(엠버) 다발. 대규모 개편: 불씨 20개 이상·먼지 수를 설정값으로.
    * 불씨는 위로 솟았다가 천천히 식으며 떨어진다.

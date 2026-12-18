@@ -15,6 +15,51 @@ export function evaluateStrikeIntervalSec(hitsPerSec: number): number {
   return 1 / hitsPerSec;
 }
 
+/** 체력 손실률: damageRatio = clamp(1 − currentHp / maxHp, 0, 1). */
+export function evaluateDamageRatio(currentHp: number, maxHp: number): number {
+  if (!(maxHp > 0)) throw new RangeError(`maxHp는 0보다 커야 합니다: ${maxHp}`);
+  return Math.min(1, Math.max(0, 1 - currentHp / maxHp));
+}
+
+/**
+ * 체력 비율 10% 단위 단계 (타격 횟수와 무관):
+ * stage = (currentHp ≤ 0) ? stageCount : (damageRatio > 0 ? clamp(floor(damageRatio · stageCount), 1, stageCount − 1) : 0).
+ * floor 앞의 1e-9는 부동소수 오차 보정 (1 − 32/40 = 0.19999… → 2단계가 1단계로 내려가지 않게).
+ */
+export function evaluateDamageStage(currentHp: number, maxHp: number, stageCount = 10): number {
+  if (!Number.isInteger(stageCount) || stageCount < 2) throw new RangeError(`stageCount는 2 이상의 정수여야 합니다: ${stageCount}`);
+  if (currentHp <= 0) return stageCount;
+  const ratio = evaluateDamageRatio(currentHp, maxHp);
+  if (ratio <= 0) return 0;
+  return Math.min(stageCount - 1, Math.max(1, Math.floor(ratio * stageCount + 1e-9)));
+}
+
+/** 정규화 단계 계수 s = stage / stageCount (0 ~ 1, 1/stageCount 단위). 셰이더 aDamage에 그대로 넘긴다. */
+export function evaluateStageFactor(stage: number, stageCount = 10): number {
+  return Math.min(1, Math.max(0, stage / stageCount));
+}
+
+/** 하위 조각 이탈 거리: spread = maxSpread · s^exponent (초반 밀착 → 4~9단계 급격히 벌어짐). */
+export function evaluateShardSpread(s: number, maxSpreadMeters: number, exponent: number): number {
+  return maxSpreadMeters * Math.pow(Math.min(1, Math.max(0, s)), exponent);
+}
+
+/** 하위 조각 기울기: tiltRad = (maxTiltDeg · π / 180) · s^exponent. */
+export function evaluateShardTiltRad(s: number, maxTiltDeg: number, exponent: number): number {
+  return ((maxTiltDeg * Math.PI) / 180) * Math.pow(Math.min(1, Math.max(0, s)), exponent);
+}
+
+/** GLSL smoothstep과 같은 식. */
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** 잔열 발광: s < glowStart(0.4) → 0 (어두운 파임만), 그 위로 smoothstep(glowStart, glowFull, s). */
+export function evaluateResidualGlow(s: number, glowStart: number, glowFull: number): number {
+  return s < glowStart ? 0 : smoothstep(glowStart, glowFull, s);
+}
+
 /**
  * 내구도 비율 r → 균열 단계.
  * r ≥ 1: 0(무손상) · r ≤ 0: crackStages(파열) · 그 사이: 1 ~ crackStages−1 (높을수록 깊은 균열).
