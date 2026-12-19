@@ -6,6 +6,10 @@
  * 고정 1/60초 물리 틱 + 렌더 보간 루프로 돌린다. 파쇄 순간 히트스톱이 시뮬레이션 시간을 0.018초 멈춘다.
  * `?scene=testrange`로 열면 Step 2·3 화이트박스 시험장을 그대로 쓴다.
  */
+import { FastWorldStep } from './Core/Physics/FastWorldStep';
+import { ZoneVisibility } from './Render/Performance/ZoneVisibility';
+import { QualityController } from './Render/Performance/QualityController';
+import { PerformanceOverlay } from './Render/Performance/PerformanceOverlay';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -156,6 +160,8 @@ async function boot(): Promise<void> {
 
   const world = new RAPIER.World({ x: 0, y: droneConfig.movement.gravity, z: 0 });
   world.timestep = FIXED_DT;
+  // 매 스텝 콜라이더 표 전체를 훑는 world.step() 대신 파이프라인만 돌린다 (외부 지형 콜라이더 수천 개)
+  const physicsStep = new FastWorldStep(world);
   if (!exterior) buildTestRangePhysics(RAPIER, world);
 
   // ── 드론 리그 ──
@@ -195,6 +201,19 @@ async function boot(): Promise<void> {
   const effects = new FpvEffectState(bus, droneConfig, maxZoneHeatMultiplier(balance));
   const post = new FpvPostProcess({ renderer, scene, camera, viewmodelScene, viewmodelCamera, config: droneConfig, effects });
   post.setSize(window.innerWidth, window.innerHeight, pixelRatio);
+  // 그래픽 품질 단계 + 동적 해상도 (F3 성능 진단 · F4 품질 순환)
+  const quality = new QualityController({
+    renderer,
+    sun,
+    bloomPass: post.bloomPass,
+    applyPixelRatio: (ratio) => {
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      post.setSize(window.innerWidth, window.innerHeight, ratio);
+    },
+  });
+  const perf = new PerformanceOverlay(document.body, renderer, quality);
+  (window as unknown as { __vbPerf?: () => Record<string, number | string> }).__vbPerf = () => perf.snapshot();
   const hud = new FpvHud(app, bus, droneConfig, exterior ? EXTERIOR_HATCH_POSITION : BUNKER_HATCH_POSITION);
   const exteriorHud = new ExteriorHudLayer(hud.root, bus);
 
@@ -369,6 +388,22 @@ async function boot(): Promise<void> {
     scene.add(expedition.root);
     atmosphere.enableShadows(expedition.world.root);
   }
+  // 격납고 안에서는 외부를, 밖에서는 격납고를 그리지 않는다 (메시·광원 모두). 시험장에서는 쓰지 않는다.
+  const zones =
+    hangar && expedition
+      ? new ZoneVisibility(
+          [...collectLights(hangar.root), ...(consoleGuidance ? [consoleGuidance.root] : [])],
+          [harvest.root, expedition.root],
+        )
+      : null;
+  // 품질 단계별 외부 부담: 돌 상세 LOD 거리 · 광물 소품 그림자
+  const applyExteriorQuality = () => {
+    const tier = quality.tier;
+    expedition?.tiles.setLodScale(tier === 'high' ? 1 : tier === 'medium' ? 0.7 : 0.45);
+    expedition?.tiles.setMineralShadows(tier === 'high');
+  };
+  quality.onChange(applyExteriorQuality);
+  applyExteriorQuality();
 
   // ── 월드 라벨: 수정사항 #2부터 귀환 해치만 (매몰 파츠·광물은 글자 없이 3D 형태·반짝임·스캐너 방향으로만 찾는다) ──
   const worldLabels = new WorldSpaceLabelSystem(hud.root, { showWithinMeters: 18, aimRadiusPx: 70, maxLabels: 6, aimMaxMeters: 35 });
@@ -599,7 +634,7 @@ async function boot(): Promise<void> {
     camera.updateProjectionMatrix();
     viewmodelCamera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    post.setSize(w, h, pixelRatio);
+    post.setSize(w, h, quality.pixelRatio);
   });
 
   // ── 셰이더 미리 컴파일 ──
@@ -613,7 +648,7 @@ async function boot(): Promise<void> {
     const shown: THREE.Object3D[] = [];
     for (const root of [scene, viewmodelScene]) {
       root.traverse((o) => {
-        if (!o.visible && !(o instanceof THREE.Light)) {
+        if (!o.visible && !(o instanceof THREE.Light) && !zones?.isZoneRoot(o)) {
           o.visible = true;
           shown.push(o);
         }
@@ -627,7 +662,15 @@ async function boot(): Promise<void> {
     for (const o of shown) o.visible = false;
     return done;
   };
-  await warmUpHiddenEffects();
+  if (zones) {
+    // 광원 구성(전체·외부·실내)마다 재질 프로그램을 미리 만들어 둔다: 출격·귀환·피날레 때 재컴파일 멈춤이 없다
+    for (const mode of ['all', 'exterior', 'interior'] as const) {
+      zones.set(mode);
+      await warmUpHiddenEffects();
+    }
+  } else {
+    await warmUpHiddenEffects();
+  }
   // 셰이더 키에는 조명·환경맵이 들어가므로, 첫 출격(외부 조명·화산 환경맵) 때 한 번 더 예열해 첫 타격 멈춤을 없앤다
   let sortieWarmed = false;
   hideBootStatus();
@@ -635,11 +678,15 @@ async function boot(): Promise<void> {
   // ── 고정 틱 루프 ──
   const localVelocity = new THREE.Vector2();
   const eyeWorld = new THREE.Vector3();
+  const consolePos = new THREE.Vector3();
   let accumulator = 0;
   let elapsed = 0;
   let simElapsed = 0;
   let last = -1;
   renderer.setAnimationLoop((timestamp) => {
+    const frameStart = performance.now();
+    const frameMs = last < 0 ? FIXED_DT * 1000 : timestamp - last;
+    perf.beginFrame();
     const dt = last < 0 ? FIXED_DT : Math.min(Math.max((timestamp - last) / 1000, 0), MAX_FRAME_DT);
     last = timestamp;
     elapsed += dt;
@@ -658,7 +705,7 @@ async function boot(): Promise<void> {
       drone.fixedUpdate(FIXED_DT);
       human?.fixedUpdate(FIXED_DT);
       exosuit?.fixedUpdate(FIXED_DT);
-      world.step();
+      physicsStep.step();
       accumulator -= FIXED_DT;
     }
     drone.update(simDt, accumulator / FIXED_DT, simElapsed);
@@ -733,7 +780,14 @@ async function boot(): Promise<void> {
       visorHud.update(exosuit.yaw, insideBunker);
     }
     post.setFeedEnabled(layers.fpvFeedPass || !hangar);
-    if (humanView) hangar?.console.renderPreview(renderer, scene, dt, 0.1);
+    // 구역: 피날레 이후엔 에어락이 열려 안팎이 이어지므로 전체, 드론 조종 중엔 외부, 그 밖엔 격납고 실내
+    zones?.set(finale?.isRunning || exosuit?.isActive ? 'all' : drone.isActive && !override?.active ? 'exterior' : 'interior');
+    // 콘솔 모니터(외부 해치 카메라): 가까이 있을 때만, 품질에 따라 0.5~1초마다 외부만 따로 그린다
+    if (humanView && hangar && camera.position.distanceToSquared(hangar.console.root.getWorldPosition(consolePos)) < 14 * 14) {
+      const interval = quality.tier === 'high' ? 0.5 : 1;
+      if (zones) zones.with('exterior', () => hangar.console.renderPreview(renderer, scene, dt, interval));
+      else hangar.console.renderPreview(renderer, scene, dt, interval);
+    }
     bunkerHud?.update(dt);
     step5?.update(dt);
     step6?.update();
@@ -766,7 +820,18 @@ async function boot(): Promise<void> {
     if (hud.isVisible) worldLabels.update({ camera, eyePosition: eyeWorld });
     harness?.update();
     post.render(dt, elapsed);
+    perf.endFrame({ frameMs, cpuMs: performance.now() - frameStart }, dt);
+    quality.update(frameMs, dt);
   });
+}
+
+/** 루트 아래 광원 전부 (구역 전환 때 실내 조명만 끄려고). */
+function collectLights(root: THREE.Object3D): THREE.Light[] {
+  const out: THREE.Light[] = [];
+  root.traverse((o) => {
+    if (o instanceof THREE.Light) out.push(o);
+  });
+  return out;
 }
 
 /** Step 1~8 자동 검증을 콘솔에 남기고, 실패했을 때만 화면에 띄운다. */
