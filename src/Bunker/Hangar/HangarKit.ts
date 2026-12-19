@@ -56,11 +56,11 @@ export function createHangarMaterials(visuals: boolean): HangarMaterials {
   };
   return {
     // 밝은 화이트 SF 연구소 패널 (이음새 홈·모서리 볼트·미세 도장 결, 2.4m 타일링)
-    structure: pbr({ color: '#E9EEF3', name: 'HangarPanel' }, 'panel', 2.4, 0.9),
+    structure: pbr({ color: '#BFC9D3', name: 'HangarPanel' }, 'panel', 2.4, 0.9),
     // 세라믹·콘크리트 바닥 타일 (가는 줄눈·스커프·살짝 광나는 표면)
-    floor: pbr({ color: '#EEF2F6', name: 'HangarFloorTile' }, 'floor', 2.4, 0.8),
-    concrete: pbr({ color: '#D9DEE3', name: 'HangarConcrete' }, 'concrete', 2.4, 0.7),
-    steel: pbr({ color: '#C3CDD6', name: 'HangarSteel' }, 'metal', 1.2, 0.6),
+    floor: pbr({ color: '#C8D1DA', name: 'HangarFloorTile' }, 'floor', 2.4, 0.8),
+    concrete: pbr({ color: '#C2CAD2', name: 'HangarConcrete' }, 'concrete', 2.4, 0.7),
+    steel: pbr({ color: '#AEB9C4', name: 'HangarSteel' }, 'metal', 1.2, 0.6),
     darkSteel: pbr({ color: '#5A6470', name: 'HangarDarkSteel' }, 'metal', 1.2, 0.7),
     stripe: std({ color: PALETTE.stripe, roughness: 0.42, metalness: 0.06 }),
     copper: std({ color: '#D96426', emissive: '#8A3008', emissiveIntensity: 0.12, roughness: 0.32, metalness: 0.35 }),
