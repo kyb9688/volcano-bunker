@@ -90,14 +90,14 @@
     "angularDamping": 1.2
   },
   "lighting": {
-    "bunkerHemisphereIntensity": 0.22,
-    "bunkerSunIntensity": 0.04,
+    "bunkerHemisphereIntensity": 0.13,
+    "bunkerSunIntensity": 0.03,
     "exteriorHemisphereIntensity": 1.35,
     "exteriorSunIntensity": 2.6,
-    "workLightIntensity": 70.0,
-    "benchSpotIntensity": 22.0,
+    "workLightIntensity": 46.0,
+    "benchSpotIntensity": 26.0,
     "lightingBlendLambda": 6.0,
-    "bunkerEnvironmentIntensity": 0.25,
+    "bunkerEnvironmentIntensity": 0.18,
     "exteriorEnvironmentIntensity": 0.7
   },
   "audio": {

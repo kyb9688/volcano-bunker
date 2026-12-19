@@ -13,9 +13,9 @@ import { PALETTE, applyScaledBoxUv, box, fixedBox, floorFrame, floorLine, signPa
 import type { HangarBuildContext } from './HangarKit.ts';
 
 /** 실내 조명 위계: 천장 키 스포트라이트·콘솔 시안·공방 앰버 (candela, decay 2). */
-const KEY_SPOT_INTENSITY = 130;
-const CONSOLE_LIGHT_INTENSITY = 5;
-const WORKSHOP_GLOW_INTENSITY = 4;
+const KEY_SPOT_INTENSITY = 190;
+const CONSOLE_LIGHT_INTENSITY = 2.4;
+const WORKSHOP_GLOW_INTENSITY = 5;
 
 export interface AirlockController {
   readonly openAmount: number;
@@ -248,7 +248,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     }
     // 키 스포트라이트 2개: 중앙 통로·엑소슈트 도크·콘솔 방향에 밝은 빛 웅덩이와 진짜 그림자를 만든다
     for (const [px, pz, tx, tz] of [[0.0, -6.0, 0.0, -5.0], [0.0, 4.5, 0.0, 3.2]] as const) {
-      const spot = new THREE.SpotLight('#DDEBFF', KEY_SPOT_INTENSITY, 30, 0.62, 0.78, 2);
+      const spot = new THREE.SpotLight('#E4F1FF', KEY_SPOT_INTENSITY, 30, 0.56, 0.85, 2);
       spot.position.set(px, H - 0.75, pz);
       spot.target.position.set(tx, 0, tz);
       spot.name = 'HangarKeySpot';
@@ -263,7 +263,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
       keySpots.push(spot);
     }
     // 핵심 인터랙션 장치 포인트 라이트: 드론 출격 콘솔(시안) + 우측 가공 공방(앰버)
-    const consoleLight = new THREE.PointLight(PALETTE.cyan, CONSOLE_LIGHT_INTENSITY, 7.5, 2);
+    const consoleLight = new THREE.PointLight(PALETTE.cyan, CONSOLE_LIGHT_INTENSITY, 6, 2);
     consoleLight.position.set(L.console.position[0], 1.9, L.console.position[2] + 0.9);
     consoleLight.name = 'ConsoleCyanLight';
     consoleLight.userData.baseIntensity = CONSOLE_LIGHT_INTENSITY;
