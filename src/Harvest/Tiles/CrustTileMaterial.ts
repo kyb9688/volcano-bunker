@@ -151,31 +151,48 @@ export function createCrustTileMaterial(textures: CrustCellTextures): { material
           vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(cHash(i), cHash(i + vec2(1, 0)), f.x), mix(cHash(i + vec2(0, 1)), cHash(i + vec2(1, 1)), f.x), f.y);
         }
-        // 타격점에서 뻗는 방사형 균열 (가지 굽이 + 단계별 길이·폭). x = 균열 어둠, y = 균열 깊은 곳(발광)
+        vec2 cHash2(vec2 p) {
+          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+          return fract(sin(p) * 43758.5453);
+        }
+        float cVoronoiEdge(vec2 x) {
+          vec2 n = floor(x);
+          vec2 f = fract(x);
+          float md1 = 8.0;
+          float md2 = 8.0;
+          for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+              vec2 g = vec2(float(i), float(j));
+              vec2 o = cHash2(n + g);
+              vec2 r = g + o - f;
+              float d = dot(r, r);
+              if (d < md1) { md2 = md1; md1 = d; }
+              else if (d < md2) { md2 = d; }
+            }
+          }
+          return sqrt(md2) - sqrt(md1);
+        }
+        // 보로노이 암석 갈라짐 균열 (고정 시드). x = 균열 어둠, y = 깊은 틈
         vec2 crustCrack(vec2 p, vec2 hit, float stage, float R, float seed) {
           if (stage < 0.02) return vec2(0.0);
+          float s = clamp(stage / 3.0, 0.0, 1.0);
           vec2 d = p - hit;
           float r = length(d);
-          float a = atan(d.y, d.x);
-          float spokes = 4.0 + floor(fract(seed * 7.13) * 3.0);
-          float wob = cNoise(vec2(r * 11.0, seed * 3.0)) * 0.8 + cNoise(vec2(r * 27.0, seed * 5.0 + 3.0)) * 0.35;
-          float f = fract(a / 6.2831853 * spokes + seed + wob * 0.3);
-          float lineDist = abs(f - 0.5) * 6.2831853 / spokes * max(r, 0.02);
-          // 2단계부터 가지 균열 (주 균열 사이에서 갈라짐)
-          float f2 = fract(a / 6.2831853 * spokes * 2.0 + seed * 1.7 + wob * 0.5);
-          float branchDist = abs(f2 - 0.5) * 6.2831853 / (spokes * 2.0) * max(r, 0.02);
-          float s1 = smoothstep(0.0, 1.0, stage);
-          float s2 = smoothstep(1.0, 2.0, stage);
-          float s3 = smoothstep(2.0, 3.0, stage);
-          float reach = R * (0.45 * s1 + 0.6 * s2 + 0.35 * s3);
-          float width = (0.0045 + 0.004 * s2 + 0.009 * s3) * (1.0 - 0.55 * clamp(r / max(reach, 1e-3), 0.0, 1.0));
-          float fade = 1.0 - smoothstep(reach * 0.75, reach + 1e-4, r);
-          float line = (1.0 - smoothstep(width * 0.45, width, lineDist)) * fade;
-          float core = (1.0 - smoothstep(width * 0.12, width * 0.45, lineDist)) * fade;
-          float branchFade = (1.0 - smoothstep(reach * 0.3, reach * 0.7, r)) * smoothstep(0.04, 0.09, r) * s2;
-          float branch = (1.0 - smoothstep(width * 0.3, width * 0.7, branchDist)) * branchFade;
-          float crush = (1.0 - smoothstep(0.0, 0.02 + 0.015 * stage, r)) * s1;
-          return vec2(max(max(line, branch * 0.85), crush * 0.8), max(core, crush * 0.5));
+          float invR = 1.0 / max(R, 0.08);
+          vec2 q = d * invR * 2.15 + vec2(seed * 7.3, seed * 13.1);
+          vec2 warp = vec2(cNoise(q * 2.4 + 1.7) - 0.5, cNoise(q * 2.4 + 9.2) - 0.5) * 0.42;
+          float eMain = cVoronoiEdge(q + warp);
+          float eFine = cVoronoiEdge((q + warp * 0.7) * 2.05 + vec2(3.1, 5.7));
+          float reach = R * (0.48 + 0.78 * s);
+          float along = clamp(r / max(reach, 0.05), 0.0, 1.0);
+          float env = 1.0 - smoothstep(0.62, 1.0, along);
+          float wMain = (0.045 + 0.075 * s) * (1.0 - 0.35 * along);
+          float line = (1.0 - smoothstep(wMain * 0.22, wMain, eMain)) * env;
+          float core = (1.0 - smoothstep(0.0, wMain * 0.38, eMain)) * env;
+          float subEnv = (1.0 - smoothstep(0.35, 0.85, along)) * smoothstep(0.32, 0.72, s);
+          float wFine = (0.032 + 0.045 * s);
+          float branch = (1.0 - smoothstep(wFine * 0.2, wFine, eFine)) * subEnv * 0.72;
+          return vec2(clamp(max(line, branch), 0.0, 1.0), core);
         }`,
       )
       .replace(

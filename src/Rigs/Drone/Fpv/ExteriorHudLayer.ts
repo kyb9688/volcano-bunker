@@ -72,7 +72,7 @@ export class ExteriorHudLayer {
         this.zone.textContent = `${e.zoneId.replace('ZONE_', 'ZONE ')} · ${e.displayName ?? ''}`;
         this.zone.style.color = e.heatMultiplier >= 2 ? '#FF6A3D' : e.heatMultiplier > 1 ? '#FFB27A' : WHITE;
       }),
-      bus.subscribe('StrikeBlocked', (e) => this.flashCenter(`해머 출력 Lv.${requiredHammerLevel(e.requiredTier)} 필요`, 1.2)),
+      bus.subscribe('StrikeBlocked', (e) => this.flashCenter(`곡괭이 출력 Lv.${requiredHammerLevel(e.requiredTier)} 필요`, 1.2)),
       bus.subscribe('CoolantUsed', (e) => this.flashToast(`냉각제 주입 · 배터리 +${e.restoredGauge.toFixed(0)} · 남은 카트리지 ${e.cartridgesLeft}`)),
       bus.subscribe('ScannerPulse', (e) => this.flashToast(e.partHint ?? `스캔 ${e.radiusMeters.toFixed(0)}m · 금속 반응 없음`)),
       bus.subscribe('SubsurfacePartDiscovered', () => this.flashToast('지면 아래에서 미확인 기계 파츠 발견!')),

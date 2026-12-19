@@ -155,23 +155,49 @@ export function createShardCrackMaterial(p: ShardCrackMaterialParams): THREE.Mes
           vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(sHash(i), sHash(i + vec2(1, 0)), f.x), mix(sHash(i + vec2(0, 1)), sHash(i + vec2(1, 1)), f.x), f.y);
         }
-        // 깔끔한 스타일라이즈드 암석 절단 균열 (자잘한 거미줄 잔금 제거, 굵직한 2~3갈래 파쇄선)
+        vec2 sHash2(vec2 p) {
+          p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+          return fract(sin(p) * 43758.5453);
+        }
+        // 보로노이 세포 경계 거리(F2 - F1): 자연스러운 다각형 암석 갈라짐 선을 만든다 (시드 고정으로 단계 상승 시 금이 튀지 않음)
+        float voronoiEdge(vec2 x) {
+          vec2 n = floor(x);
+          vec2 f = fract(x);
+          float md1 = 8.0;
+          float md2 = 8.0;
+          for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+              vec2 g = vec2(float(i), float(j));
+              vec2 o = sHash2(n + g);
+              vec2 r = g + o - f;
+              float d = dot(r, r);
+              if (d < md1) { md2 = md1; md1 = d; }
+              else if (d < md2) { md2 = d; }
+            }
+          }
+          return sqrt(md2) - sqrt(md1);
+        }
+        // 자연스러운 암석 절단 균열: 도메인 워프된 보로노이 파쇄선(고정 시드)이 타격점 주변에서 가장자리로 갈라지며 깊어짐
         float crackDepth(vec2 p, vec2 hit, float s, float R, float seed) {
           if (s < 0.05) return 0.0;
           vec2 d = p - hit;
           float r = length(d);
-          float a = atan(d.y, d.x);
-          float spokes = 2.0 + floor(s * 1.4 + fract(seed * 7.13) * 0.5);
-          float zig = (sNoise(vec2(r * 14.0, seed * 3.0)) - 0.5) * 0.22;
-          float f = fract(a / 6.2831853 * spokes + seed + zig);
-          float lineDist = abs(f - 0.5) * 6.2831853 / spokes * max(r, 0.02);
-          float reach = R * (0.72 + 0.52 * s);
-          float along = clamp(r / reach, 0.0, 1.0);
-          float width = (0.007 + 0.008 * s) * (1.0 - 0.45 * along);
-          float fade = 1.0 - smoothstep(0.75, 1.0, along);
-          float main = (1.0 - smoothstep(0.0, width, lineDist)) * fade;
-          float pit = (1.0 - smoothstep(0.0, 0.015 + 0.02 * s, r)) * smoothstep(0.05, 0.2, s);
-          return max(main, pit * 0.75);
+          float invR = 1.0 / max(R, 0.08);
+          vec2 q = d * invR * 2.15 + vec2(seed * 7.3, seed * 13.1);
+          // 각진 암석 꺾임을 위한 도메인 워프
+          vec2 warp = vec2(sNoise(q * 2.4 + 1.7) - 0.5, sNoise(q * 2.4 + 9.2) - 0.5) * 0.42;
+          float eMain = voronoiEdge(q + warp);
+          float eFine = voronoiEdge((q + warp * 0.7) * 2.05 + vec2(3.1, 5.7));
+          float reach = R * (0.48 + 0.78 * s);
+          float along = clamp(r / max(reach, 0.05), 0.0, 1.0);
+          float env = 1.0 - smoothstep(0.62, 1.0, along);
+          // 단계(s)가 올라갈수록 같은 갈라짐 선이 더 넓고 깊게 벌어짐
+          float wMain = (0.045 + 0.075 * s) * (1.0 - 0.35 * along);
+          float mainCrack = (1.0 - smoothstep(wMain * 0.22, wMain, eMain)) * env;
+          float subEnv = (1.0 - smoothstep(0.35, 0.85, along)) * smoothstep(0.32, 0.72, s);
+          float wFine = (0.032 + 0.045 * s);
+          float fineCrack = (1.0 - smoothstep(wFine * 0.2, wFine, eFine)) * subEnv * 0.72;
+          return clamp(max(mainCrack, fineCrack), 0.0, 1.0);
         }
         float residualGlow(float s) { return s < uGlowStart ? 0.0 : smoothstep(uGlowStart, uGlowFull, s); }`,
       )
@@ -184,14 +210,15 @@ export function createShardCrackMaterial(p: ShardCrackMaterialParams): THREE.Mes
         {
           float cue = vStone.w;
           vec3 c = diffuseColor.rgb * vStone.z;
-          // 옆면·절단면(쪼개진 단면)은 어둡게, 아래로 갈수록 더 (돌 재질과 같은 식)
-          c *= mix(0.42 + 0.44 * vFace.z * 0.45, 1.0, shardTop);
+          // 옆면·절단면(쪼개진 단면)은 어둡게, 실제 조각이 갈라진 절단면(vFace.y)은 더 깊은 암석 그림자
+          float cutDarken = mix(1.0, 0.58 - 0.22 * vDamage, vFace.y);
+          c *= mix(0.40 + 0.44 * vFace.z * 0.45, 1.0, shardTop) * cutDarken;
           if (cue > 0.5 && cue < 1.5) c = mix(c, uRust, smoothstep(0.55, 0.85, sNoise(vShardLocal * 6.0 + shardSeed * 31.0)) * 0.5 * shardTop);
           if (cue > 1.5 && cue < 2.5) c *= 0.82;
           if (cue > 2.5 && cue < 3.5) c = mix(c, vec3(0.16, 0.07, 0.05), 0.22);
           if (cue > 3.5) c = mix(c, uSulfur * 0.5, (0.25 + 0.25 * sNoise(vShardLocal * 5.0 + shardSeed * 31.0)) * shardTop);
-          // 균열 파임: 첫 타격부터 또렷한 어두운 암석 균열 (주황 발광 없음)
-          c *= 1.0 - shardDepth * (0.78 + 0.18 * vDamage);
+          // 균열 파임: 암석 갈라짐 틈새 AO + 깨진 가장자리 미세 밝은 엣지
+          c *= 1.0 - shardDepth * (0.82 + 0.14 * vDamage);
           diffuseColor.rgb = c;
         }`,
       )

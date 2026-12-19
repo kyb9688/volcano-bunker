@@ -76,7 +76,6 @@ const PISTON_EXTEND = 0.06;
 const HEAT_COIL_INTENSITY = 3.4;
 const STEAM_PER_ARM = 32;
 const TRAIL_SAMPLES = 14;
-const HEAD_HALF = 0.1;
 
 interface ArmRig {
   readonly side: ArmSide;
@@ -634,71 +633,82 @@ export class DroneViewmodel {
     }
 
     const head = new THREE.Group();
-    head.name = 'HammerHead';
+    head.name = 'HammerHead'; // 검증기 호환 이름 유지 (실제 형상은 SF 중공업 유압 곡괭이)
     head.position.set(0, 0, -0.09);
     pistonGroup.add(head);
-    // 헤드 본체: 로컬 Y로 묵직하게 뻗은 팔각 강철 블록. −Y 끝이 타격면, +Y 끝이 균형추 스파이크
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, HEAD_HALF * 2, 8), m.headSteel);
-    body.rotation.y = Math.PI / 8;
-    head.add(body);
-    for (const y of [-0.05, 0.05]) {
-      const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.063, 0.063, 0.016, 8), m.steelDark);
-      rib.rotation.y = Math.PI / 8;
-      rib.position.y = y;
-      head.add(rib);
-    }
-    // ① 타격면 (Anvil Face): 넓고 두꺼운 원판, 긁힘·그을음 무광 강철
-    const faceCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.06, 0.03, 8), m.headSteel);
-    faceCollar.rotation.y = Math.PI / 8;
-    faceCollar.position.y = -HEAD_HALF - 0.012;
-    const face = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.066, 0.016, 16), m.faceSteel);
-    face.name = 'AnvilFace';
-    face.position.y = -HEAD_HALF - 0.034;
-    head.add(faceCollar, face);
-    // ② 뒤쪽 균형추 스파이크 (사각뿔)
-    const spikeBase = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.058, 0.03, 8), m.steelDark);
-    spikeBase.rotation.y = Math.PI / 8;
-    spikeBase.position.y = HEAD_HALF + 0.012;
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.11, 4), m.headSteel);
-    spike.name = 'CounterweightSpike';
-    spike.rotation.y = Math.PI / 4;
-    spike.position.y = HEAD_HALF + 0.08;
-    head.add(spikeBase, spike);
-    // ② 노출된 유압 실린더 2개: 전완 옆 배럴 + 헤드를 잡는 크롬 로드
+
+    // ── 곡괭이 중앙 강화 소켓(Eye Socket) + 좌우 보강 볼트 ──
+    const socket = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.092, 0.072), m.steelDark);
+    socket.name = 'PickaxeSocket';
+    head.add(socket);
+    const socketAccent = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.032, 0.078), m.collar);
+    socketAccent.position.set(0, 0, 0.004);
+    head.add(socketAccent);
+
+    // ── ① 앞쪽 곡괭이 뾰족날 (-Y 방향, 손잡이(+Z) 쪽으로 완만하게 굽으며 날카롭게 좁아지는 경화강 피크) ──
+    const pickUpper = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.095, 0.044), m.headSteel);
+    pickUpper.position.set(0, -0.088, 0.01);
+    pickUpper.rotation.x = -0.16;
+    const pickMid = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.095, 0.032), m.headSteel);
+    pickMid.position.set(0, -0.172, 0.032);
+    pickMid.rotation.x = -0.32;
+    const pickTip = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.105, 4), m.faceSteel);
+    pickTip.name = 'PickSpikeTip';
+    pickTip.rotation.z = Math.PI; // -Y로 뾰족하게
+    pickTip.rotation.y = Math.PI / 4;
+    pickTip.rotation.x = -0.44;
+    pickTip.position.set(0, -0.252, 0.068);
+    // 뾰족날 등줄기 보강 리브 (곡괭이 특유의 날선 실루엣 강조)
+    const pickSpine = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.14, 0.016), m.chrome);
+    pickSpine.position.set(0, -0.135, 0.004);
+    pickSpine.rotation.x = -0.24;
+    head.add(pickUpper, pickMid, pickTip, pickSpine);
+
+    // ── ② 뒤쪽 납작 정날/균형 날 (+Y 방향, 손잡이(+Z) 쪽으로 완만하게 굽은 양날 실루엣) ──
+    const adzeBase = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.075, 0.036), m.headSteel);
+    adzeBase.position.set(0, 0.078, 0.01);
+    adzeBase.rotation.x = 0.18;
+    const adzeBlade = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.082, 0.014), m.faceSteel);
+    adzeBlade.name = 'PickAdzeBlade';
+    adzeBlade.position.set(0, 0.146, 0.03);
+    adzeBlade.rotation.x = 0.34;
+    head.add(adzeBase, adzeBlade);
+
+    // ── ③ 노출된 유압 실린더 2개: 전완 옆 배럴 + 헤드를 잡는 크롬 로드 ──
     for (const sy of [-1, 1]) {
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.15, 10), m.gunmetal);
       barrel.rotation.x = Math.PI / 2;
       barrel.position.set(sign * 0.048, sy * 0.03, -L + 0.1);
       shoulder.add(barrel);
-      const rodCurve = new THREE.LineCurve3(new THREE.Vector3(sign * 0.048, sy * 0.03, 0.05), new THREE.Vector3(sign * 0.046, sy * 0.05, -0.07));
+      const rodCurve = new THREE.LineCurve3(new THREE.Vector3(sign * 0.048, sy * 0.03, 0.05), new THREE.Vector3(sign * 0.042, sy * 0.038, -0.07));
       const rod = new THREE.Mesh(new THREE.TubeGeometry(rodCurve, 1, 0.0085, 8, false), m.chrome);
       pistonGroup.add(rod);
-      const clevis = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.024, 0.026), m.steelDark);
-      clevis.position.set(sign * 0.046, sy * 0.05, -0.075);
+      const clevis = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.022, 0.024), m.steelDark);
+      clevis.position.set(sign * 0.042, sy * 0.038, -0.075);
       pistonGroup.add(clevis);
     }
-    // ③ 측면 고압 증기 배기구 (헤드 로컬 +X 측면, 슬릿 4개)
-    const ventX = 0.064;
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.07, 0.07), m.steelDark);
-    housing.position.set(ventX, 0.02, 0);
+    // ── ④ 측면 고압 증기 배기구 (소켓 +X 측면) ──
+    const ventX = 0.042;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.056, 0.054), m.steelDark);
+    housing.position.set(ventX, 0.01, 0);
     head.add(housing);
-    for (let k = 0; k < 4; k++) {
-      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.006, 0.052), m.ventDark);
-      slit.position.set(ventX + 0.012, -0.004 + k * 0.016, 0);
+    for (let k = 0; k < 3; k++) {
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.006, 0.04), m.ventDark);
+      slit.position.set(ventX + 0.01, -0.006 + k * 0.016, 0);
       head.add(slit);
     }
-    // ④ 청록 상태 LED (헤드 뒷면 표시창)
-    const ledHead = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.05, 0.008), m.led);
-    ledHead.position.set(-0.02, 0.03, 0.058);
+    // ── ⑤ 청록 상태 LED (소켓 뒷면 표시창) ──
+    const ledHead = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.044, 0.008), m.led);
+    ledHead.position.set(-0.014, 0.01, 0.038);
     head.add(ledHead);
-    // Tier 3 열선 코일: 타격면 테두리 고리 + 글로우
-    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.0055, 8, 40), m.coil);
+    // ── Tier 3 열선 코일: 뾰족날 목과 날 끝을 따라 빛나는 고열 코일 + 글로우 ──
+    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.026, 0.16, 8, 1, true), m.coil);
     coil.name = 'HeatCoil';
-    coil.rotation.x = Math.PI / 2;
-    coil.position.y = -HEAD_HALF - 0.024;
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 10), m.glow);
-    glow.position.y = -HEAD_HALF - 0.04;
-    glow.scale.set(1, 0.35, 1);
+    coil.position.set(0, -0.175, 0.034);
+    coil.rotation.x = -0.34;
+    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.055, 14, 10), m.glow);
+    glow.position.set(0, -0.22, 0.056);
+    glow.scale.set(0.65, 1.5, 0.75);
     head.add(coil, glow);
 
     // 증기 파티클 (헤드 자식: 스윙을 따라간다)
@@ -742,7 +752,7 @@ export class DroneViewmodel {
       head,
       coil,
       glow,
-      faceEdges: [new THREE.Vector3(0, -HEAD_HALF - 0.04, -0.064), new THREE.Vector3(0, -HEAD_HALF - 0.04, 0.064)],
+      faceEdges: [new THREE.Vector3(0, -0.30, 0.085), new THREE.Vector3(0, -0.17, 0.025)],
       vents,
       steam,
       steamVel: new Float32Array(STEAM_PER_ARM * 3),

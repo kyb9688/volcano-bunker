@@ -20,7 +20,7 @@
   "camera": {
     "fovDeg": 72,
     "mouseSensitivity": 0.0022,
-    "minPitchDeg": -48,
+    "minPitchDeg": -76,
     "maxPitchDeg": 62,
     "verticalDampingLambda": 10.0,
     "maxVerticalSpeedMetersPerSec": 0.85,

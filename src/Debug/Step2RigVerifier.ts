@@ -265,7 +265,7 @@ function testLookLimits(): TestResult {
     cam.applyLookDelta(0, -1e6);
     t.near('Pitch 상한 +62°', THREE.MathUtils.radToDeg(cam.pitch), config.camera.maxPitchDeg, 1e-6);
     cam.applyLookDelta(0, 1e6);
-    t.near('Pitch 하한 −48° (발밑 수직 내려다보기 차단)', THREE.MathUtils.radToDeg(cam.pitch), config.camera.minPitchDeg, 1e-6);
+    t.near(`Pitch 하한 ${config.camera.minPitchDeg}° (자연스러운 하단 채굴 시야 + 짐벌락 방지)`, THREE.MathUtils.radToDeg(cam.pitch), config.camera.minPitchDeg, 1e-6);
     cam.applyLookDelta(12345, 0);
     simulate(sim, DT, IDLE);
     t.equal('회전 후에도 Roll = 0', cam.roll, 0);

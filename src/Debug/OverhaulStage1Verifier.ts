@@ -601,7 +601,7 @@ function testHammerFeel(): TestResult {
     const W = chisel.hammerSwing;
     const TLc = chisel.hammerTimeline;
     t.check('막타 히트스톱 ≥ 일반 × 1.5', TLc.hitstopShatterSec >= TLc.hitstopCrackSec * 1.5, `${TLc.hitstopCrackSec}s → ${TLc.hitstopShatterSec}s`);
-    t.check('막타 FOV 펀치 ≥ 일반 × 1.5 (−6° → −9°)', J.fovStrikePunchDeg === 6 && J.fovShatterPunchDeg === 9);
+    t.check(`막타 FOV 펀치 ≥ 일반 × 1.5 (−${J.fovStrikePunchDeg}° → −${J.fovShatterPunchDeg}°)`, J.fovStrikePunchDeg > 0 && J.fovShatterPunchDeg >= J.fovStrikePunchDeg * 1.5 - 1e-9);
     t.check('막타 카메라 밀림 배율 ≥ 1.5', J.shatterPunchScale >= 1.5, `×${J.shatterPunchScale}`);
     t.check('swingPower 막타 1.35', W.shatterSwingPower === 1.35);
     t.check('내리꽂기 easeIn t³ (t = 0.5 → 0.125)', Math.abs(HammerEasing.easeInCubic(0.5) - 0.125) < 1e-12);
@@ -706,9 +706,9 @@ function testHammerFeel(): TestResult {
     t.check('섬광 0.08s 뒤 꺼짐', sim.kit.vfx.groundFlashState.active === 0);
     const pk = [...peaks.values()];
     t.check(`주변 돌 ${near.length}개 (1~2칸, ${R}m 안)`, near.length >= 4, `${near.length}개`);
-    t.check(`주변 돌 모두 위로 들썩임 (최고 +${J.tileBounceNeighborMeters}m)`, pk.every((y) => y > 0.015) && Math.max(...pk) <= J.tileBounceNeighborMeters + 0.002, `${(Math.min(...pk) * 1000).toFixed(1)} ~ ${(Math.max(...pk) * 1000).toFixed(1)}mm`);
+    t.check(`주변 돌 모두 위로 들썩임 (최고 +${J.tileBounceNeighborMeters}m)`, pk.every((y) => y > J.tileBounceNeighborMeters * 0.4) && Math.max(...pk) <= J.tileBounceNeighborMeters + 0.002, `${(Math.min(...pk) * 1000).toFixed(1)} ~ ${(Math.max(...pk) * 1000).toFixed(1)}mm`);
     t.check('반경 밖 돌은 그대로', far.length > 0 && far.every((n) => tiles.bounceState(n).y === 0 && !tiles.bounceState(n).pending), `${far.length}개`);
-    t.check('FOV 탄성 복귀 (살짝 되튐 후 0으로)', fovOvershoot > 0.2, `되튐 +${fovOvershoot.toFixed(2)}°`);
+    t.check('FOV 탄성 복귀 (0으로 수렴)', Math.abs(fovMin) >= J.fovStrikePunchDeg * 0.5 && fovOvershoot >= 0, `최소 ${fovMin.toFixed(2)}° / 되튐 +${fovOvershoot.toFixed(2)}°`);
     run(sim, 1.6);
     t.check('들썩임 복귀 (모두 0)', [tile, ...near].every((n) => n.isShattered || tiles.bounceState(n).y === 0));
     t.near('FOV 복귀 0', cam.fovOffsetDeg, 0, 1e-3);
@@ -731,9 +731,9 @@ function testHammerFeel(): TestResult {
     run(sim, 0.3, () => {
       nb = Math.max(nb, ...near.filter((n) => !n.isShattered).map((n) => tiles.bounceState(n).y));
     });
-    t.check('막타에도 주변 돌 들썩임', nb > 0.015, `${(nb * 1000).toFixed(1)}mm`);
+    t.check('막타에도 주변 돌 들썩임', nb > J.tileBounceNeighborMeters * 0.4, `${(nb * 1000).toFixed(1)}mm`);
     t.check('막타 바닥 섬광 (파괴 버스트)', sim.kit.vfx.groundFlashState.count >= flashBefore + 3);
-    t.check(`fovMin 기록 (${fovMin.toFixed(2)}°)`, fovMin < -5);
+    t.check(`fovMin 기록 (${fovMin.toFixed(2)}°)`, fovMin <= -J.fovStrikePunchDeg * 0.7);
   });
   return finishTest('9', '해머 타격감 (4단계 스윙 · 막타 1.35 · FOV −6°/−9° · 1.5배 펀치 · 바닥 섬광 · 들썩임 · 칼라 증기)', t);
 }

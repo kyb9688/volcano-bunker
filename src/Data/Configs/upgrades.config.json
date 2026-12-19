@@ -2,8 +2,8 @@
   "upgrades": [
     {
       "upgradeId": "ChiselPower",
-      "displayName": "유압 해머 파쇄 출력",
-      "description": "해머 타격 데미지 증가 (Lv.4 양팔 교대 스윙 / Lv.7 고열 코일 해머 언락)",
+      "displayName": "유압 곡괭이 파쇄 출력",
+      "description": "곡괭이 타격 데미지 증가 (Lv.4 양팔 교대 스윙 / Lv.7 고열 코일 곡괭이 언락)",
       "formulaType": "LinearMultiplier",
       "baseValue": 10.0,
       "factorOrStep": 0.35,

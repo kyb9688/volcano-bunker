@@ -168,8 +168,8 @@ function createGroundFlashMaterial(): THREE.ShaderMaterial {
         float core = exp(-r * r * 14.0) * fade;
         float front = mix(0.25, 1.0, 1.0 - pow(1.0 - uT, 2.0));
         float rim = smoothstep(0.09, 0.0, abs(r - front)) * (1.0 - uT);
-        // 중심은 짧고 은은하게, 금빛 테두리가 주인공 (가산이라 과하면 하얗게 날아간다)
-        vec3 col = vec3(1.0, 0.86, 0.6) * core * 0.75 + vec3(1.0, 0.68, 0.22) * rim * 1.1;
+        // 절제된 짧은 금속 스파크 섬광 (화면을 덮는 과한 원판 발광 방지)
+        vec3 col = vec3(1.0, 0.84, 0.56) * core * 0.32 + vec3(1.0, 0.64, 0.22) * rim * 0.42;
         gl_FragColor = vec4(col * uPower, 1.0);
       }`,
   });
@@ -211,10 +211,10 @@ function createGroundRingMaterial(): THREE.ShaderMaterial {
         vec3 dust = vec3(0.70, 0.62, 0.52);
         vec3 hot = vec3(1.0, 0.42, 0.12);
         vec3 col = mix(dust, hot, uHeat * (1.0 - uT) * smoothstep(front, front * 0.4, r));
-        float alpha = clamp(ring * 0.85 + soot * 0.6 + streak * 0.35, 0.0, 1.0);
+        float alpha = clamp(ring * 0.32 + soot * 0.28 + streak * 0.16, 0.0, 0.48);
         if (alpha < 0.01 || r > 1.0) discard;
-        // 그을음은 어둡게, 테두리는 밝게
-        vec3 outCol = mix(vec3(0.09, 0.07, 0.06), col, clamp(ring + streak, 0.0, 1.0));
+        // 은은한 돌가루 파동만 남기고 시야를 가리지 않는다
+        vec3 outCol = mix(vec3(0.14, 0.11, 0.09), col, clamp(ring * 0.7 + streak * 0.5, 0.0, 1.0));
         gl_FragColor = vec4(outCol, alpha);
       }`,
   });
