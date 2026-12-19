@@ -136,15 +136,27 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     floorPiece(hx + hs / 2, halfW, -halfL, halfL);
     floorPiece(hx - hs / 2, hx + hs / 2, -halfL, hz - hs / 2);
     floorPiece(hx - hs / 2, hx + hs / 2, hz + hs / 2, halfL);
-    // 바닥 철판 이음선 (격자감)
-    const seam = new THREE.MeshStandardMaterial({ color: '#202328', roughness: 0.7, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -1 });
-    for (let x = -halfW + 3; x < halfW; x += 3) floorLine(ctx, x, 0, 0.03, 2 * halfL, seam);
-    for (let z = -halfL + 3; z < halfL; z += 3) floorLine(ctx, 0, z, 2 * halfW, 0.03, seam);
-    // 보행 통로 안전선 (#EAB308): 중앙 도크 구역 · 입구 작업 구역 · 양쪽 공방 구역
-    floorFrame(ctx, 0, (L.exosuitDock.position[2] + L.titanDock.position[2]) / 2, L.titanDock.widthMeters + 2.4, L.titanDock.position[2] - L.exosuitDock.position[2] + L.titanDock.depthMeters + 4.4);
-    floorFrame(ctx, 0, -halfL + 3.2, 2 * halfW - 2, 5.6);
-    floorFrame(ctx, L.workshopRight.x - 0.6, 0, 5.2, 16.4);
-    floorFrame(ctx, L.workshopLeft.x + 0.4, L.workshopLeft.benchZ, 5.2, 6.4);
+    // 바닥 세라믹 패널 이음선 (가로/세로 높이 분리 + 해치 구멍 회피로 Z-파이팅 0건)
+    const seam = new THREE.MeshStandardMaterial({ color: '#9AA4AE', roughness: 0.55, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -1 });
+    for (let x = -halfW + 3; x < halfW; x += 3) {
+      if (Math.abs(x - hx) <= hs / 2 + 0.45) {
+        const frontLen = (hz - hs / 2 - 0.45) - (-halfL);
+        if (frontLen > 0.2) floorLine(ctx, x, -halfL + frontLen / 2, 0.035, frontLen, seam, 0.003);
+        const backLen = halfL - (hz + hs / 2 + 0.45);
+        if (backLen > 0.2) floorLine(ctx, x, halfL - backLen / 2, 0.035, backLen, seam, 0.003);
+      } else {
+        floorLine(ctx, x, 0, 0.035, 2 * halfL, seam, 0.003);
+      }
+    }
+    for (let z = -halfL + 3; z < halfL; z += 3) floorLine(ctx, 0, z, 2 * halfW, 0.035, seam, 0.0045);
+    // 클린 화이트 연구소 오렌지 포인트 바닥 유도 라인 (이음선보다 3mm 위)
+    floorLine(ctx, -3.6, 0, 0.18, 2 * halfL - 2.4, m.stripe, 0.0075);
+    floorLine(ctx, 3.6, 0, 0.18, 2 * halfL - 2.4, m.stripe, 0.0075);
+    // 보행 통로 안전선 (#E65C28): 중앙 도크 구역 · 입구 작업 구역 · 양쪽 공방 구역
+    floorFrame(ctx, 0, (L.exosuitDock.position[2] + L.titanDock.position[2]) / 2, L.titanDock.widthMeters + 2.4, L.titanDock.position[2] - L.exosuitDock.position[2] + L.titanDock.depthMeters + 4.4, 0.12, m.stripe, 0.009);
+    floorFrame(ctx, 0, -halfL + 3.2, 2 * halfW - 2, 5.6, 0.12, m.stripe, 0.009);
+    floorFrame(ctx, L.workshopRight.x - 0.6, 0, 5.2, 16.4, 0.12, m.stripe, 0.009);
+    floorFrame(ctx, L.workshopLeft.x + 0.4, L.workshopLeft.benchZ, 5.2, 6.4, 0.12, m.stripe, 0.009);
   }
 
   // ───────── 벽 4면 + 지붕 (안쪽 = 산업 철판, 바깥쪽 = 콘크리트) ─────────
@@ -189,10 +201,23 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     box(ctx, [0.5, H, 0.35], [x, H / 2, halfL - 0.175], { material: m.darkSteel });
   }
 
-  // 천장 LED 패널 (#F0F8FF)
+  // 천장 매립형 사각 LED 라이트 타일 + 짙은 회색 환기 루버 (레퍼런스 천장 격자)
   if (ctx.visuals) {
-    for (const x of [-7, 0, 7]) {
-      for (let z = -12; z <= 12; z += 6) box(ctx, [2.6, 0.08, 0.5], [x, H - 0.1, z], { material: m.coldLed, collider: 'none' });
+    for (const x of [-7.5, -2.5, 2.5, 7.5]) {
+      for (let z = -12; z <= 12; z += 4.8) {
+        box(ctx, [3.6, 0.14, 3.2], [x, H - 0.08, z], { material: m.darkSteel, collider: 'none' });
+        box(ctx, [3.2, 0.08, 2.8], [x, H - 0.15, z], { material: m.coldLed, collider: 'none' });
+      }
+    }
+    // 천장 격자 짙은 슬레이트 환기구 띠
+    for (const x of [-5.0, 0, 5.0]) {
+      box(ctx, [0.55, 0.12, 2 * halfL - 2], [x, H - 0.08, 0], { material: m.darkSteel, collider: 'none' });
+    }
+    // 좌우 벽면 하단 짙은 회색 걸레받이 + 상단 환기 루버 + 얇은 오렌지 포인트 라인
+    for (const side of [-1, 1]) {
+      box(ctx, [0.12, 0.28, 2 * halfL - 0.8], [side * (halfW - 0.06), 0.14, 0], { material: m.darkSteel, collider: 'none' });
+      box(ctx, [0.18, 0.45, 2 * halfL - 1.2], [side * (halfW - 0.09), H - 0.9, 0], { material: m.darkSteel, collider: 'none' });
+      box(ctx, [0.06, 0.1, 2 * halfL - 1.5], [side * (halfW - 0.05), 1.2, 0], { material: m.stripe, collider: 'none' });
     }
   }
   const workLights: THREE.PointLight[] = [];
@@ -320,25 +345,28 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     });
   }
 
-  // ───────── 입구 벽: 초대형 경계선 방폭문 (3단계, 8 × 9m) ─────────
+  // ───────── 입구 벽: 초대형 클린 화이트 방폭문 (3단계, 8 × 9m — 깔끔한 연구소 격벽) ─────────
   const gd = L.giantBlastDoor;
   const doorZ = -halfL + 0.2;
-  box(ctx, [gd.widthMeters, gd.heightMeters, 0.36], [0, gd.heightMeters / 2, doorZ], { material: m.steel, name: 'GiantBlastDoor' });
+  box(ctx, [gd.widthMeters, gd.heightMeters, 0.36], [0, gd.heightMeters / 2, doorZ], { material: m.structure, name: 'GiantBlastDoor' });
   if (ctx.visuals) {
     const frame = 0.45;
-    box(ctx, [gd.widthMeters + 2 * frame, frame, 0.46], [0, gd.heightMeters + frame / 2, doorZ], { material: m.hazard, collider: 'none' });
-    for (const side of [-1, 1]) box(ctx, [frame, gd.heightMeters, 0.46], [side * (gd.widthMeters / 2 + frame / 2), gd.heightMeters / 2, doorZ], { material: m.hazard, collider: 'none' });
-    // 문 분할선 + 대각 보강재
-    box(ctx, [0.08, gd.heightMeters, 0.4], [0, gd.heightMeters / 2, doorZ + 0.02], { material: m.darkSteel, collider: 'none' });
-    for (let y = 1.5; y < gd.heightMeters; y += 2.2) box(ctx, [gd.widthMeters - 0.3, 0.16, 0.4], [0, y, doorZ + 0.02], { material: m.darkSteel, collider: 'none' });
+    box(ctx, [gd.widthMeters + 2 * frame, frame, 0.48], [0, gd.heightMeters + frame / 2, doorZ], { material: m.darkSteel, collider: 'none' });
+    for (const side of [-1, 1]) box(ctx, [frame, gd.heightMeters, 0.48], [side * (gd.widthMeters / 2 + frame / 2), gd.heightMeters / 2, doorZ], { material: m.darkSteel, collider: 'none' });
+    // 깔끔한 화이트 방폭문 분할선 + 수평 리브 + 오렌지 포인트 핸들
+    box(ctx, [0.08, gd.heightMeters - 0.2, 0.08], [0, gd.heightMeters / 2, doorZ + 0.2], { material: m.darkSteel, collider: 'none' });
+    for (const y of [2.2, 4.6, 7.0]) {
+      box(ctx, [gd.widthMeters - 0.5, 0.1, 0.06], [0, y, doorZ + 0.2], { material: m.steel, collider: 'none' });
+    }
+    box(ctx, [0.1, 1.8, 0.14], [gd.widthMeters / 2 + 0.22, 2.2, doorZ + 0.28], { material: m.stripe, collider: 'none' });
     for (const side of [-1, 1]) {
       const led = box(ctx, [0.3, 0.3, 0.1], [side * (gd.widthMeters / 2 - 0.4), gd.heightMeters - 0.45, doorZ + 0.24], { material: m.lockedLed, collider: 'none' }).mesh;
       if (led) led.name = 'GiantDoorLockLed';
     }
     signPanel(ctx, [
-      { text: 'LOCKED — TITAN-CLASS EXIT', color: PALETTE.locked, size: 0.32 },
-      { text: '3단계 경계선 방폭문', color: '#F0F8FF', size: 0.22 },
-    ], 4.4, 0.9, [0, gd.heightMeters + 1.3, -halfL + 0.06], 0, { border: PALETTE.locked, emissive: 0.8 });
+      { text: 'LOCKED — TITAN-CLASS EXIT', color: PALETTE.locked, size: 0.3 },
+      { text: '3단계 경계선 방폭문 (잠김)', color: '#F0F8FF', size: 0.22 },
+    ], 4.6, 0.85, [0, gd.heightMeters + 1.25, -halfL + 0.06], 0, { border: PALETTE.stripe, emissive: 0.55 });
   }
 
   // 외벽 쪽: 같은 방폭문 바깥면 + 하단 중앙 드론 셔터 (외부 출격 해치 바로 뒤)
@@ -505,30 +533,44 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
   };
   ctx.registerInteractable(airlockCollider, airlock);
 
-  // ───────── 바닥 드론 회수 해치 + 승강 챔버 ─────────
+  // ───────── 바닥 드론 회수 해치 + 승강 챔버 (면 겹침·Z-파이팅 완전 제거) ─────────
   const leafPivots: THREE.Object3D[] = [];
   let hatchLed: THREE.MeshStandardMaterial | null = null;
   if (ctx.visuals) {
     const depth = L.droneHatch.liftDepthMeters;
-    // 승강 챔버 (바닥 아래 공동)
-    for (const [w, dd, x, z] of [[hs, 0.1, hx, hz - hs / 2], [hs, 0.1, hx, hz + hs / 2], [0.1, hs, hx - hs / 2, hz], [0.1, hs, hx + hs / 2, hz]] as const) {
-      box(ctx, [w, depth, dd], [x, -depth / 2, z], { material: m.darkSteel, collider: 'none' });
+    const wallTopGap = 0.08;
+    const pitH = depth - wallTopGap;
+    // 승강 챔버 벽 (바닥면 y=0 및 해치 문짝 아래로 8cm 내려서 Z-파이팅 차단)
+    for (const [w, dd, x, z] of [
+      [hs - 0.04, 0.08, hx, hz - hs / 2 + 0.04],
+      [hs - 0.04, 0.08, hx, hz + hs / 2 - 0.04],
+      [0.08, hs - 0.2, hx - hs / 2 + 0.04, hz],
+      [0.08, hs - 0.2, hx + hs / 2 - 0.04, hz],
+    ] as const) {
+      box(ctx, [w, pitH, dd], [x, -wallTopGap - pitH / 2, z], { material: m.darkSteel, collider: 'none' });
     }
-    box(ctx, [hs - 0.1, 0.1, hs - 0.1], [hx, -depth + 0.05, hz], { material: m.grate, collider: 'none', name: 'DroneLiftPlatform' });
+    box(ctx, [hs - 0.2, 0.1, hs - 0.2], [hx, -depth + 0.05, hz], { material: m.grate, collider: 'none', name: 'DroneLiftPlatform' });
     hatchLed = m.cyanLed.clone();
-    for (const [w, dd, x, z] of [[hs + 0.3, 0.08, hx, hz - hs / 2 - 0.15], [hs + 0.3, 0.08, hx, hz + hs / 2 + 0.15], [0.08, hs + 0.3, hx - hs / 2 - 0.15, hz], [0.08, hs + 0.3, hx + hs / 2 + 0.15, hz]] as const) {
-      box(ctx, [w, 0.03, dd], [x, 0.015, z], { material: hatchLed, collider: 'none' });
+    // 청록 LED 테두리 (가로·세로 코너 비겹침)
+    for (const [w, dd, x, z] of [
+      [hs + 0.36, 0.07, hx, hz - hs / 2 - 0.14],
+      [hs + 0.36, 0.07, hx, hz + hs / 2 + 0.14],
+      [0.07, hs + 0.21, hx - hs / 2 - 0.14, hz],
+      [0.07, hs + 0.21, hx + hs / 2 + 0.14, hz],
+    ] as const) {
+      box(ctx, [w, 0.025, dd], [x, 0.018, z], { material: hatchLed, collider: 'none' });
     }
-    floorFrame(ctx, hx, hz, hs + 0.8, hs + 0.8, 0.22, m.hazard);
+    floorFrame(ctx, hx, hz, hs + 0.78, hs + 0.78, 0.2, m.hazard, 0.011);
     for (const side of [-1, 1]) {
       const pivot = new THREE.Group();
-      pivot.position.set(hx + side * (hs / 2), -0.03, hz);
+      pivot.position.set(hx + side * (hs / 2 - 0.01), -0.028, hz);
       pivot.name = 'DroneHatchLeafPivot';
       ctx.root.add(pivot);
-      box(ctx, [hs / 2, 0.06, hs], [-side * (hs / 4), 0, 0], { material: m.hazard, collider: 'none', parent: pivot });
+      box(ctx, [hs / 2 - 0.02, 0.052, hs - 0.04], [-side * ((hs / 2 - 0.02) / 2), 0, 0], { material: m.hazard, collider: 'none', parent: pivot });
       leafPivots.push(pivot);
     }
-    signPanel(ctx, [{ text: 'DRONE LIFT', color: PALETTE.cyan, size: 0.4 }, { text: '드론 회수 해치', color: '#F0F8FF', size: 0.3 }], 1.2, 0.4, [hx + hs / 2 + 0.6, 0.012, hz], 0, { emissive: 0.5 })?.rotateX(-Math.PI / 2);
+    // 해치 안내판은 주황 테두리 바깥으로 깔끔히 이동해 겹침 제거
+    signPanel(ctx, [{ text: 'DRONE LIFT', color: PALETTE.cyan, size: 0.4 }, { text: '드론 회수 해치', color: '#F0F8FF', size: 0.3 }], 1.15, 0.38, [hx + hs / 2 + 1.15, 0.016, hz], 0, { emissive: 0.5 })?.rotateX(-Math.PI / 2);
   }
   // 해치 모서리 볼라드 (사람이 해치 위로 바로 걸어 들지 않게)
   for (const sx of [-1, 1]) for (const szz of [-1, 1]) box(ctx, [0.16, 0.9, 0.16], [hx + sx * (hs / 2 + 0.5), 0.45, hz + szz * (hs / 2 + 0.5)], { material: m.stripe });

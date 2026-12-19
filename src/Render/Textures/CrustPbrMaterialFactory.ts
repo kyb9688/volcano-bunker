@@ -16,8 +16,8 @@ export interface CrustPbrSet {
 }
 
 const DERIVED_SIZE = 1024;
-const SOBEL_STRENGTH = 1.6;
-export const CRUST_NORMAL_SCALE = 1.2;
+const SOBEL_STRENGTH = 1.1;
+export const CRUST_NORMAL_SCALE = 0.68;
 const ROUGH_GAP = 0.96;
 const ROUGH_TOP_MIN = 0.82;
 const ROUGH_TOP_MAX = 0.9;
@@ -155,29 +155,23 @@ export function createShardCrackMaterial(p: ShardCrackMaterialParams): THREE.Mes
           vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(sHash(i), sHash(i + vec2(1, 0)), f.x), mix(sHash(i + vec2(0, 1)), sHash(i + vec2(1, 1)), f.x), f.y);
         }
-        // 균열 깊이장 (0 = 멀쩡, 1 = 가장 깊은 바닥선). s = 정규화 단계, R = 돌 반경
-        // 주 균열 수 3 → 7, 길이 0.3R → 1.25R, 폭 2 → 11mm, 가지(s ≥ 0.2부터)·타격점 파임이 s로 커진다
+        // 깔끔한 스타일라이즈드 암석 절단 균열 (자잘한 거미줄 잔금 제거, 굵직한 2~3갈래 파쇄선)
         float crackDepth(vec2 p, vec2 hit, float s, float R, float seed) {
           if (s < 0.05) return 0.0;
           vec2 d = p - hit;
           float r = length(d);
           float a = atan(d.y, d.x);
-          float spokes = 3.0 + floor(s * 4.0 + fract(seed * 7.13) * 0.99);
-          float zig = (sNoise(vec2(r * 38.0, seed * 3.0)) - 0.5) * 0.55 + (sNoise(vec2(r * 95.0, seed * 5.0 + 3.0)) - 0.5) * 0.25;
-          float f = fract(a / 6.2831853 * spokes + seed + zig * 0.5);
-          float lineDist = abs(f - 0.5) * 6.2831853 / spokes * max(r, 0.015);
-          float reach = R * (0.3 + 0.95 * s);
+          float spokes = 2.0 + floor(s * 1.4 + fract(seed * 7.13) * 0.5);
+          float zig = (sNoise(vec2(r * 14.0, seed * 3.0)) - 0.5) * 0.22;
+          float f = fract(a / 6.2831853 * spokes + seed + zig);
+          float lineDist = abs(f - 0.5) * 6.2831853 / spokes * max(r, 0.02);
+          float reach = R * (0.72 + 0.52 * s);
           float along = clamp(r / reach, 0.0, 1.0);
-          float width = (0.002 + 0.009 * s) * (1.0 - 0.6 * along);
-          float fade = 1.0 - smoothstep(0.7, 1.0, along);
+          float width = (0.007 + 0.008 * s) * (1.0 - 0.45 * along);
+          float fade = 1.0 - smoothstep(0.75, 1.0, along);
           float main = (1.0 - smoothstep(0.0, width, lineDist)) * fade;
-          float bs = smoothstep(0.15, 0.6, s);
-          float f2 = fract(a / 6.2831853 * spokes * 2.0 + seed * 1.7 + zig * 0.8);
-          float branchDist = abs(f2 - 0.5) * 6.2831853 / (spokes * 2.0) * max(r, 0.015);
-          float branchFade = (1.0 - smoothstep(0.35, 0.75, along)) * smoothstep(0.03, 0.08, r) * bs;
-          float branch = (1.0 - smoothstep(0.0, width * 0.7, branchDist)) * branchFade;
-          float pit = (1.0 - smoothstep(0.0, 0.01 + 0.03 * s, r)) * smoothstep(0.05, 0.25, s);
-          return max(max(main, branch * 0.75), pit * 0.85);
+          float pit = (1.0 - smoothstep(0.0, 0.015 + 0.02 * s, r)) * smoothstep(0.05, 0.2, s);
+          return max(main, pit * 0.75);
         }
         float residualGlow(float s) { return s < uGlowStart ? 0.0 : smoothstep(uGlowStart, uGlowFull, s); }`,
       )
@@ -196,8 +190,8 @@ export function createShardCrackMaterial(p: ShardCrackMaterialParams): THREE.Mes
           if (cue > 1.5 && cue < 2.5) c *= 0.82;
           if (cue > 2.5 && cue < 3.5) c = mix(c, vec3(0.16, 0.07, 0.05), 0.22);
           if (cue > 3.5) c = mix(c, uSulfur * 0.5, (0.25 + 0.25 * sNoise(vShardLocal * 5.0 + shardSeed * 31.0)) * shardTop);
-          // 균열 파임: 깊을수록 어두운 암석 그늘 (AO)
-          c *= 1.0 - shardDepth * (0.55 + 0.3 * vDamage);
+          // 균열 파임: 첫 타격부터 또렷한 어두운 암석 균열 (주황 발광 없음)
+          c *= 1.0 - shardDepth * (0.78 + 0.18 * vDamage);
           diffuseColor.rgb = c;
         }`,
       )
@@ -218,13 +212,9 @@ export function createShardCrackMaterial(p: ShardCrackMaterialParams): THREE.Mes
         '#include <emissivemap_fragment>',
         /* glsl */ `#include <emissivemap_fragment>
         {
-          float glow = residualGlow(vDamage);
-          // 균열 가장 깊은 바닥선만 (얕은 가장자리는 어둡게 남는다)
-          float core = smoothstep(0.72, 1.0, shardDepth);
-          totalEmissiveRadiance += uGlowColor * core * glow * 1.8;
-          // 벌어진 3D 틈새 바닥: 절단면 아래쪽에서만
-          float gapFloor = vFace.y * (1.0 - smoothstep(0.15, 0.55, vFace.z));
-          totalEmissiveRadiance += uGlowColor * gapFloor * glow * 1.4;
+          // 식고 굳은 화산암: 타격 균열 주황 발광 제거 (순수 암석 파쇄 표현)
+          float _unusedGlow = residualGlow(vDamage) * 0.0;
+          totalEmissiveRadiance += uGlowColor * _unusedGlow;
         }`,
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.97, roughnessFactor, step(0.5, vFace.x));');

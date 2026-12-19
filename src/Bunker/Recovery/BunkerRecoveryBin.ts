@@ -79,17 +79,17 @@ export class BunkerRecoveryBin {
     this.floorTop = floorT;
     const [bx, , bz] = b.position;
 
-    // ── 열린 바구니 몸체 (바닥판 + 4벽, 모두 물리 콜라이더) ──
-    const floor = box(ctx, [w, floorT, d], [bx, floorT / 2, bz], { material: m.darkSteel, collider: 'fixture', name: 'RecoveryBinFloor' });
+    // ── 열린 바구니 몸체 (바닥판·4벽 모서리 비겹침 설계로 Z-파이팅 완전 제거) ──
+    const floor = box(ctx, [w - 2 * wall, floorT, d - 2 * wall], [bx, floorT / 2 + 0.002, bz], { material: m.darkSteel, collider: 'fixture', name: 'RecoveryBinFloor' });
     const walls = [
-      box(ctx, [w, h, wall], [bx, h / 2, bz - d / 2 + wall / 2], { material: m.steel, collider: 'fixture', name: 'RecoveryBinWall' }),
-      box(ctx, [w, h, wall], [bx, h / 2, bz + d / 2 - wall / 2], { material: m.steel, collider: 'fixture', name: 'RecoveryBinWall' }),
-      box(ctx, [wall, h, d], [bx - w / 2 + wall / 2, h / 2, bz], { material: m.steel, collider: 'fixture', name: 'RecoveryBinWall' }),
-      box(ctx, [wall, h, d], [bx + w / 2 - wall / 2, h / 2, bz], { material: m.steel, collider: 'fixture', name: 'RecoveryBinWall' }),
+      box(ctx, [w, h, wall], [bx, h / 2, bz - d / 2 + wall / 2], { material: m.structure, collider: 'fixture', name: 'RecoveryBinWall' }),
+      box(ctx, [w, h, wall], [bx, h / 2, bz + d / 2 - wall / 2], { material: m.structure, collider: 'fixture', name: 'RecoveryBinWall' }),
+      box(ctx, [wall, h, d - 2 * wall], [bx - w / 2 + wall / 2, h / 2, bz], { material: m.structure, collider: 'fixture', name: 'RecoveryBinWall' }),
+      box(ctx, [wall, h, d - 2 * wall], [bx + w / 2 - wall / 2, h / 2, bz], { material: m.structure, collider: 'fixture', name: 'RecoveryBinWall' }),
     ];
     if (ctx.visuals) {
-      box(ctx, [w + 0.04, 0.05, wall + 0.02], [bx, h, bz - d / 2 + wall / 2], { material: m.hazard, collider: 'none' });
-      box(ctx, [w + 0.04, 0.05, wall + 0.02], [bx, h, bz + d / 2 - wall / 2], { material: m.hazard, collider: 'none' });
+      box(ctx, [w + 0.04, 0.04, wall + 0.02], [bx, h + 0.02, bz - d / 2 + wall / 2], { material: m.stripe, collider: 'none' });
+      box(ctx, [w + 0.04, 0.04, wall + 0.02], [bx, h + 0.02, bz + d / 2 - wall / 2], { material: m.stripe, collider: 'none' });
       // 해치 쪽에서 내려오는 이송 슈트 (드론 회수 → 회수함)
       const [hx, , hz] = cfg.layout.droneHatch.position;
       const chute = box(ctx, [0.7, 0.06, Math.hypot(bx - hx, bz - hz) - 0.6], [(bx + hx) / 2 + 0.3, h + 0.35, (bz + hz) / 2], { material: m.grate, collider: 'none', name: 'RecoveryChute' }).mesh;
@@ -97,7 +97,7 @@ export class BunkerRecoveryBin {
       signPanel(ctx, [
         { text: 'RECOVERY BIN', color: PALETTE.cyan, size: 0.42 },
         { text: '드론 회수함 · 귀환물 자동 이송', color: '#F0F8FF', size: 0.3 },
-      ], 1.3, 0.34, [bx, h * 0.55, bz - d / 2 - 0.005], Math.PI, { border: PALETTE.cyan, emissive: 0.65 });
+      ], 1.3, 0.34, [bx, h * 0.55, bz - d / 2 - 0.015], Math.PI, { border: PALETTE.cyan, emissive: 0.55 });
     }
 
     // ── 슬롯 격자 ──

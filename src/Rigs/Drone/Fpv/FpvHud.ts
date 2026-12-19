@@ -40,8 +40,6 @@ const CYAN = VolcanicPaletteTokens.RestorationCyan.hex.min;
 const WHITE = '#F4F6F8';
 const LOCK_ORANGE = '#FF8A00';
 const ALERT_RED = '#FF3B1F';
-const PANEL_BG = 'rgba(14,17,22,0.86)';
-const INDUSTRIAL = VolcanicPaletteTokens.IndustrialYellow.hex.min;
 
 const COMPASS_WIDTH = 560;
 const COMPASS_TICK_STEP_DEG = 5;
@@ -359,43 +357,71 @@ function injectStyles(): void {
   const style = document.createElement('style');
   style.textContent = `
   .fpv-hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; color: ${WHITE};
-    font: 700 13px/1.25 "Pretendard", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; letter-spacing: 0.02em;
-    text-shadow: 0 1px 2px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.8); }
+    font: 700 13px/1.25 "Pretendard", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.85); }
+  /* 드론 바이저 프레임 모서리 브래킷 */
+  .fpv-hud::before, .fpv-hud::after { content: ''; position: fixed; pointer-events: none; inset: 14px;
+    border-radius: 2px; opacity: 0.35; }
+  .fpv-hud::before {
+    background:
+      linear-gradient(${CYAN}, ${CYAN}) top left / 22px 2px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) top left / 2px 22px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) top right / 22px 2px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) top right / 2px 22px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) bottom left / 22px 2px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) bottom left / 2px 22px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) bottom right / 22px 2px no-repeat,
+      linear-gradient(${CYAN}, ${CYAN}) bottom right / 2px 22px no-repeat;
+  }
   .fpv-hud svg { overflow: visible; }
-  .fpv-hud .hud-panel { background: ${PANEL_BG}; border: 2px solid rgba(244,246,248,0.22); border-radius: 6px;
-    box-shadow: 0 4px 18px rgba(0,0,0,0.45); }
+  /* 게임용 샴퍼(모서리 컷) SF HUD 패널 */
+  .fpv-hud .hud-panel {
+    background: linear-gradient(155deg, rgba(13, 19, 28, 0.78), rgba(8, 12, 18, 0.86));
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(0, 229, 255, 0.28);
+    border-top: 2px solid rgba(0, 229, 255, 0.75);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 0 24px rgba(0, 229, 255, 0.05);
+  }
 
-  .fpv-link { position: absolute; top: 16px; left: 18px; font-size: 11px; color: ${CYAN}; opacity: 0.9;
-    font-family: Consolas, "D2Coding", monospace; }
+  .fpv-link { position: absolute; top: 22px; left: 26px; font-size: 11px; color: ${CYAN}; opacity: 0.92;
+    font-family: Consolas, "D2Coding", monospace; letter-spacing: 0.1em;
+    background: rgba(10, 15, 22, 0.55); padding: 4px 10px;
+    border-left: 2px solid ${CYAN}; }
   .fpv-link .rec { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: ${ALERT_RED};
-    margin: 0 4px; animation: fpv-blink 1.2s steps(2) infinite; }
+    margin: 0 5px; box-shadow: 0 0 6px ${ALERT_RED}; animation: fpv-blink 1.2s steps(2) infinite; }
   .fpv-link .bars i { display: inline-block; width: 3px; margin-left: 2px; background: ${CYAN}; vertical-align: bottom; }
   .fpv-link .bars i:nth-child(1) { height: 4px } .fpv-link .bars i:nth-child(2) { height: 6px }
   .fpv-link .bars i:nth-child(3) { height: 8px } .fpv-link .bars i:nth-child(4) { height: 10px }
 
-  .fpv-compass { position: absolute; top: 10px; left: 50%; width: ${COMPASS_WIDTH}px; height: 78px; transform: translateX(-50%);
-    background: linear-gradient(90deg, transparent, ${PANEL_BG} 12%, ${PANEL_BG} 88%, transparent); border-radius: 6px; }
-  .fpv-compass > svg { -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-    mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
-  .fpv-compass .baseline { stroke: ${WHITE}; stroke-opacity: 0.35; stroke-width: 1; }
-  .fpv-compass .tick { stroke: ${WHITE}; stroke-opacity: 0.85; stroke-width: 1.5; }
-  .fpv-compass text { fill: ${WHITE}; font-size: 11px; font-weight: 700; }
-  .fpv-compass text.cardinal { fill: ${INDUSTRIAL}; font-size: 13px; font-weight: 800; }
-  .fpv-compass .caret { fill: ${WHITE}; }
-  .fpv-compass .heading { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); color: ${WHITE}; font-size: 12px; }
+  .fpv-compass { position: absolute; top: 14px; left: 50%; width: ${COMPASS_WIDTH}px; height: 74px; transform: translateX(-50%);
+    background: linear-gradient(90deg, transparent, rgba(10, 15, 22, 0.68) 18%, rgba(10, 15, 22, 0.68) 82%, transparent);
+    border-top: 1px solid rgba(0, 229, 255, 0.3); }
+  .fpv-compass > svg { -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+  .fpv-compass .baseline { stroke: ${CYAN}; stroke-opacity: 0.32; stroke-width: 1; }
+  .fpv-compass .tick { stroke: ${WHITE}; stroke-opacity: 0.78; stroke-width: 1.5; }
+  .fpv-compass text { fill: rgba(232, 240, 248, 0.88); font-size: 10px; font-weight: 700; font-family: Consolas, monospace; }
+  .fpv-compass text.cardinal { fill: ${LOCK_ORANGE}; font-size: 12px; font-weight: 800; }
+  .fpv-compass .caret { fill: ${CYAN}; }
+  .fpv-compass .heading { position: absolute; top: 44px; left: 50%; transform: translateX(-50%);
+    color: ${CYAN}; font-size: 11px; font-family: Consolas, monospace; letter-spacing: 0.12em;
+    background: rgba(10, 15, 22, 0.72); padding: 1px 8px; border: 1px solid rgba(0, 229, 255, 0.35); }
   .bunker-marker { position: absolute; top: 2px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; color: ${CYAN}; }
-  .bunker-marker .icon { stroke: ${CYAN}; filter: drop-shadow(0 0 3px rgba(0,229,255,0.9)); background: rgba(14,17,22,0.95);
-    padding: 2px 3px; border-radius: 3px; border: 1px solid ${CYAN}; }
-  .bunker-marker .label { margin-top: 42px; font-size: 13px; font-weight: 800; white-space: nowrap; color: ${CYAN};
-    background: rgba(14,17,22,0.92); border: 1px solid rgba(0,229,255,0.6); border-radius: 4px; padding: 1px 6px; }
-  .bunker-marker .arrow { display: none; position: absolute; top: 2px; font-size: 13px; }
-  .bunker-marker.pinned-left .arrow.left { display: block; left: -18px; }
-  .bunker-marker.pinned-right .arrow.right { display: block; right: -18px; }
+  .bunker-marker .icon { stroke: ${CYAN}; background: rgba(10, 16, 24, 0.92);
+    padding: 2px 4px; border: 1px solid rgba(0, 229, 255, 0.8); }
+  .bunker-marker .label { margin-top: 40px; font-size: 11px; font-weight: 800; white-space: nowrap; color: ${CYAN};
+    letter-spacing: 0.06em; background: rgba(10, 16, 24, 0.85); border-left: 2px solid ${CYAN}; padding: 2px 7px; }
+  .bunker-marker .arrow { display: none; position: absolute; top: 2px; font-size: 12px; }
+  .bunker-marker.pinned-left .arrow.left { display: block; left: -16px; }
+  .bunker-marker.pinned-right .arrow.right { display: block; right: -16px; }
   .fpv-hud.is-warning .bunker-marker { animation: fpv-blink 0.7s steps(2) infinite; }
 
-  /* 반응형 크로스헤어: 흰 점 + 얇은 4방향 십자 (1px 어두운 외곽선), 조준 시 색이 바뀌며 안쪽으로 좁혀진다 */
+  /* 반응형 크로스헤어 */
   .fpv-crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
-  .fpv-crosshair i { position: absolute; display: block; background: var(--xh-color); box-shadow: 0 0 0 1px rgba(0,0,0,0.85);
+  .fpv-crosshair i { position: absolute; display: block; background: var(--xh-color); box-shadow: 0 0 0 1px rgba(0,0,0,0.75);
     transition: transform 110ms cubic-bezier(.2,1.6,.4,1), background-color 90ms linear; }
   .fpv-crosshair .dot { width: 4px; height: 4px; left: -2px; top: -2px; border-radius: 50%; }
   .fpv-crosshair .arm { width: 2px; height: 8px; left: -1px; top: -4px; }
@@ -416,44 +442,52 @@ function injectStyles(): void {
   @keyframes fpv-hitmarker { 0% { opacity: 1; transform: scale(0.75); } 35% { opacity: 1; transform: scale(1.35); } 100% { opacity: 0; transform: scale(1.6); } }
   .fpv-crosshair .hitmarker.kick { animation: fpv-hitmarker 260ms cubic-bezier(.15,.9,.3,1) forwards; }
 
-  .fpv-warning { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); display: none;
-    padding: 8px 18px; color: ${WHITE}; border: 2px solid ${ALERT_RED}; background: rgba(60,10,6,0.88); font-size: 17px; font-weight: 800;
-    border-radius: 6px; animation: fpv-blink 0.7s steps(2) infinite; }
+  .fpv-warning { position: absolute; left: 50%; bottom: 148px; transform: translateX(-50%); display: none;
+    padding: 8px 22px; color: ${WHITE}; border-left: 3px solid ${ALERT_RED}; border-right: 3px solid ${ALERT_RED};
+    background: linear-gradient(90deg, rgba(160, 20, 12, 0.25), rgba(140, 18, 10, 0.82), rgba(160, 20, 12, 0.25));
+    font-size: 15px; font-weight: 800; letter-spacing: 0.08em; animation: fpv-blink 0.7s steps(2) infinite; }
   .fpv-hud.is-warning .fpv-warning { display: block; }
 
   .fpv-hud .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-  .fpv-hud .title { font-size: 14px; color: rgba(244,246,248,0.82); }
-  .fpv-hud .title.small { font-size: 12px; }
-  .fpv-hud .bar { position: relative; background: rgba(244,246,248,0.12); border-radius: 3px; overflow: hidden; }
-  .fpv-hud .bar.big { height: 24px; margin: 6px 0 8px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.6); }
-  .fpv-hud .bar.thin { height: 8px; margin-top: 5px; }
+  .fpv-hud .title { font-size: 11px; letter-spacing: 0.1em; color: rgba(205, 224, 240, 0.72); text-transform: uppercase; }
+  .fpv-hud .title.small { font-size: 10px; }
+  .fpv-hud .bar { position: relative; background: rgba(255, 255, 255, 0.08); overflow: hidden;
+    transform: skewX(-14deg); margin-left: 3px; margin-right: 3px; }
+  .fpv-hud .bar.big { height: 18px; margin-top: 7px; margin-bottom: 9px; border: 1px solid rgba(255, 255, 255, 0.16); }
+  .fpv-hud .bar.thin { height: 6px; margin-top: 5px; border: 1px solid rgba(255, 255, 255, 0.1); }
   .fpv-hud .bar .fill { height: 100%; width: 0; transition: width 120ms linear; }
 
-  .fpv-battery { position: absolute; left: 22px; bottom: 22px; width: 260px; padding: 10px 14px 12px; }
-  .fpv-battery .value { font-size: 30px; font-weight: 800; line-height: 1; }
-  .fpv-battery .bar.big .fill { background: linear-gradient(90deg, #00B8CC, ${CYAN}); }
+  .fpv-battery { position: absolute; left: 28px; bottom: 26px; width: 256px; padding: 12px 16px 13px; }
+  .fpv-battery .value { font-size: 28px; font-weight: 800; line-height: 1; font-family: Consolas, "D2Coding", monospace; color: ${WHITE}; }
+  .fpv-battery .bar.big .fill {
+    background: repeating-linear-gradient(90deg, ${CYAN} 0 14px, rgba(0, 175, 205, 0.78) 14px 16px);
+  }
   .fpv-battery .fill.heat { background: linear-gradient(90deg, #FF9B54, #FF4D1A); }
-  .fpv-battery .heat-badge { font-size: 13px; font-weight: 800; padding: 2px 8px; border-radius: 4px; text-shadow: none; }
-  .fpv-battery .heat-badge[data-level="safe"] { background: #2E7D4F; color: #FFFFFF; }
-  .fpv-battery .heat-badge[data-level="hot"] { background: #FF8A00; color: #1A0E04; }
-  .fpv-battery .heat-badge[data-level="danger"] { background: ${ALERT_RED}; color: #FFFFFF; }
-  @keyframes fpv-alert-border { 50% { border-color: ${ALERT_RED}; box-shadow: 0 0 18px rgba(255,59,31,0.8); } }
-  .fpv-hud.is-warning .fpv-battery { border-color: rgba(255,59,31,0.5); animation: fpv-alert-border 0.7s steps(2) infinite; }
+  .fpv-battery .heat-badge { font-size: 11px; font-weight: 800; padding: 2px 8px; letter-spacing: 0.05em;
+    text-shadow: none; border-radius: 2px; }
+  .fpv-battery .heat-badge[data-level="safe"] { background: rgba(0, 229, 255, 0.16); color: ${CYAN}; border: 1px solid rgba(0, 229, 255, 0.5); }
+  .fpv-battery .heat-badge[data-level="hot"] { background: rgba(255, 138, 0, 0.22); color: #FFB347; border: 1px solid rgba(255, 138, 0, 0.7); }
+  .fpv-battery .heat-badge[data-level="danger"] { background: rgba(255, 59, 31, 0.3); color: #FF7864; border: 1px solid ${ALERT_RED}; }
+  @keyframes fpv-alert-border { 50% { border-color: ${ALERT_RED}; } }
+  .fpv-hud.is-warning .fpv-battery { border-color: rgba(255, 59, 31, 0.75); border-top-color: ${ALERT_RED}; animation: fpv-alert-border 0.7s steps(2) infinite; }
   .fpv-hud.is-warning .fpv-battery .bar.big .fill { background: ${ALERT_RED}; animation: fpv-blink 0.7s steps(2) infinite; }
   .fpv-hud.is-warning .fpv-battery .value { color: ${ALERT_RED}; }
 
-  .fpv-cargo { position: absolute; right: 22px; bottom: 22px; width: 260px; padding: 10px 14px 12px; }
-  .fpv-cargo .value { font-size: 26px; font-weight: 800; line-height: 1; }
-  .fpv-cargo .bar .fill { background: linear-gradient(90deg, #C99A04, ${INDUSTRIAL}); transition: width 160ms ease-out; }
+  .fpv-cargo { position: absolute; right: 28px; bottom: 26px; width: 256px; padding: 12px 16px 13px;
+    border-top-color: rgba(242, 100, 48, 0.85); }
+  .fpv-cargo .value { font-size: 24px; font-weight: 800; line-height: 1; font-family: Consolas, "D2Coding", monospace; }
+  .fpv-cargo .bar .fill { background: linear-gradient(90deg, #E65C28, #FF9E44); transition: width 160ms ease-out; }
   .fpv-cargo .bar .segments { position: absolute; inset: 0;
-    background: repeating-linear-gradient(90deg, transparent 0 19px, rgba(14,17,22,0.95) 19px 21px); }
-  .fpv-cargo .coolant { font-size: 14px; color: ${CYAN}; }
-  .fpv-cargo .coolant.empty { color: rgba(244,246,248,0.5); }
+    background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(8, 12, 18, 0.92) 18px 20px); }
+  .fpv-cargo .coolant { font-size: 12px; color: ${CYAN}; font-family: Consolas, "D2Coding", monospace;
+    background: rgba(0, 229, 255, 0.1); border: 1px solid rgba(0, 229, 255, 0.32); padding: 2px 8px; }
+  .fpv-cargo .coolant.empty { color: rgba(205, 224, 240, 0.45); background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.14); }
   .fpv-cargo .full { display: none; margin-top: 8px; color: #1A0E04; background: #FF8A00; text-align: center;
-    font-size: 15px; font-weight: 800; text-shadow: none; padding: 4px 0; border-radius: 4px; animation: fpv-blink 1s steps(2) infinite; }
-  .fpv-hud.is-cargo-full .fpv-cargo { border-color: #FF8A00; box-shadow: 0 0 16px rgba(255,138,0,0.5); }
+    font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-shadow: none; padding: 4px 0;
+    clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); animation: fpv-blink 1s steps(2) infinite; }
+  .fpv-hud.is-cargo-full .fpv-cargo { border-color: #FF8A00; }
   .fpv-hud.is-cargo-full .fpv-cargo .full { display: block; }
-  @keyframes fpv-cargo-alert { 0%, 100% { box-shadow: 0 0 0 rgba(255,77,26,0); } 20%, 60% { box-shadow: 0 0 18px rgba(255,77,26,0.95); border-color: #FF4D1A; } }
+  @keyframes fpv-cargo-alert { 0%, 100% { border-color: rgba(242, 100, 48, 0.4); } 20%, 60% { border-color: #FF4D1A; } }
   .fpv-hud.is-cargo-alert .fpv-cargo { animation: fpv-cargo-alert 0.9s ease-out; }
 
   @keyframes fpv-blink { 50% { opacity: 0.35; } }

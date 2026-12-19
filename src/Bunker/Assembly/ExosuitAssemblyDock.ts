@@ -138,10 +138,90 @@ export class ExosuitAssemblyDock {
     f.box([ps, top, ps], [0, -top / 2, 0], m.darkSteel, f.group, 'ExosuitDockPlatform');
     this.platformCollider = f.collider([ps, top, ps], [0, -top / 2, 0], 'fixture');
     if (ctx.visuals) {
-      for (const side of [-1, 1]) {
-        f.box([ps, 0.02, 0.22], [0, 0.01, side * (ps / 2 - 0.11)], m.hazard);
-        f.box([0.22, 0.02, ps], [side * (ps / 2 - 0.11), 0.01, 0], m.hazard);
+      // 클린 화이트 연구소 중앙 투명 유리 격납 실린더 + 청록 홀로그램 링 + 천장 연결 슈라우드 (레퍼런스 센터피스)
+      const cylR = 1.65;
+      const cylH = 4.2;
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: '#CFF4FF',
+        transparent: true,
+        opacity: 0.16,
+        roughness: 0.06,
+        metalness: 0.05,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const glassCyl = new THREE.Mesh(new THREE.CylinderGeometry(cylR, cylR, cylH, 36, 1, true), glassMat);
+      glassCyl.position.set(0, cylH / 2 + 0.08, 0);
+      glassCyl.name = 'ExosuitLabGlassCylinder';
+      f.group.add(glassCyl);
+
+      // 하단 2단 화이트 원형 발판 + 짙은 슬레이트 테두리 링
+      const baseOuter = new THREE.Mesh(new THREE.CylinderGeometry(cylR + 0.45, cylR + 0.56, 0.14, 36), m.darkSteel);
+      baseOuter.position.set(0, 0.02, 0);
+      f.group.add(baseOuter);
+      const baseInner = new THREE.Mesh(new THREE.CylinderGeometry(cylR + 0.22, cylR + 0.34, 0.18, 36), m.structure);
+      baseInner.position.set(0, 0.1, 0);
+      f.group.add(baseInner);
+
+      // 상단 화이트 원형 캡 + 천장까지 이어지는 굵은 화이트 원통 슈라우드
+      const topCap = new THREE.Mesh(new THREE.CylinderGeometry(cylR + 0.28, cylR + 0.28, 0.38, 36), m.structure);
+      topCap.position.set(0, cylH + 0.24, 0);
+      f.group.add(topCap);
+      const topTrim = new THREE.Mesh(new THREE.TorusGeometry(cylR + 0.28, 0.04, 10, 48), m.darkSteel);
+      topTrim.rotation.x = Math.PI / 2;
+      topTrim.position.set(0, cylH + 0.08, 0);
+      f.group.add(topTrim);
+      const shroudH = Math.max(1.5, H - (cylH + 0.45));
+      const ceilingShroud = new THREE.Mesh(new THREE.CylinderGeometry(cylR + 0.18, cylR + 0.24, shroudH, 32), m.structure);
+      ceilingShroud.position.set(0, cylH + 0.42 + shroudH / 2, 0);
+      f.group.add(ceilingShroud);
+
+      // 청록 홀로그램 스캔 링 4단 + 수직 투영선 4개
+      for (const ringY of [0.22, 1.45, 2.75, cylH - 0.02]) {
+        const holoRing = new THREE.Mesh(new THREE.TorusGeometry(cylR - 0.04, 0.032, 10, 48), m.cyanLed);
+        holoRing.rotation.x = Math.PI / 2;
+        holoRing.position.set(0, ringY, 0);
+        f.group.add(holoRing);
       }
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, cylH - 0.24, 6), m.cyanLed);
+        beam.position.set(Math.cos(a) * (cylR - 0.05), cylH / 2 + 0.1, Math.sin(a) * (cylR - 0.05));
+        f.group.add(beam);
+      }
+
+      // 내부 화이트·오렌지 NASA 엑소슈트 마네킹 베이스 실루엣 (조립 전에도 레퍼런스 중앙 비주얼 구현)
+      const suitWhite = new THREE.MeshStandardMaterial({ color: '#DDE3E9', roughness: 0.38, metalness: 0.12 });
+      const suitVisor = new THREE.MeshStandardMaterial({ color: '#1B222C', roughness: 0.12, metalness: 0.85 });
+      const mannequin = new THREE.Group();
+      mannequin.name = 'ExosuitLabMannequin';
+      // 흉갑 + 오렌지 어깨 패드
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.36), suitWhite);
+      torso.position.set(0, 1.38, 0);
+      mannequin.add(torso);
+      for (const sx of [-1, 1]) {
+        const sh = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), m.stripe);
+        sh.position.set(sx * 0.38, 1.6, 0);
+        mannequin.add(sh);
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.62, 12), suitWhite);
+        arm.position.set(sx * 0.42, 1.24, 0.02);
+        arm.rotation.z = sx * 0.08;
+        mannequin.add(arm);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.86, 12), suitWhite);
+        leg.position.set(sx * 0.18, 0.54, 0);
+        mannequin.add(leg);
+        const knee = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), m.stripe);
+        knee.position.set(sx * 0.18, 0.56, 0.08);
+        mannequin.add(knee);
+      }
+      // 헬멧 + 다크 바이저
+      const helm = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 14), suitWhite);
+      helm.position.set(0, 1.92, 0);
+      mannequin.add(helm);
+      const visor = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12, -Math.PI * 0.35, Math.PI * 0.7, Math.PI * 0.25, Math.PI * 0.45), suitVisor);
+      visor.position.set(0, 1.92, 0.06);
+      mannequin.add(visor);
+      this.cradleGroup.add(mannequin);
     }
 
     // ── 빈 엑소슈트 기초 프레임 (슬롯 위치에서 뼈대를 계산) ──

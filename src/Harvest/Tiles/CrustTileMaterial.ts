@@ -201,15 +201,10 @@ export function createCrustTileMaterial(textures: CrustCellTextures): { material
         '#include <emissivemap_fragment>',
         /* glsl */ `#include <emissivemap_fragment>
         {
-          float seed = vInfoB.w * 31.0;
+          // 식고 굳은 용암 돌: 주황색 발광 균열 제거, 조준 시 은은한 테두리만 유지
           float isTop = step(0.5, vHeight);
-          float stage = vStateV.x;
-          vec2 cr = crustCrack(vLocal, vHitV.xy, stage, vRadius, fract(seed));
-          float glow = smoothstep(1.0, 2.0, stage) * 0.3 + smoothstep(2.0, 3.0, stage) * (0.55 + 0.3 * sin(uTime * 9.0 + seed));
-          totalEmissiveRadiance += uCrackHot * cr.y * glow * isTop;
-          // 조준: 그 돌의 베벨 테두리만 은은하게
           float rim = smoothstep(0.9, 1.0, vRadial) * isTop;
-          totalEmissiveRadiance += uHighlightColor * vStateV.z * rim * 0.1;
+          totalEmissiveRadiance += uHighlightColor * vStateV.z * rim * 0.08;
         }`,
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.97, roughnessFactor, step(0.5, vHeight));');

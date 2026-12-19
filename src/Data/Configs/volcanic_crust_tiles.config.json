@@ -98,15 +98,15 @@
     "dustOnlyMaxStage": 3,
     "smokeMinStage": 6,
     "rattleMinStage": 8,
-    "rattleAmplitudeMeters": 0.014,
-    "rattleTiltDeg": 3.5,
+    "rattleAmplitudeMeters": 0.004,
+    "rattleTiltDeg": 1.2,
     "shardSeamGapMeters": 0.0015,
-    "fragmentOutwardSpeed": 1.7,
-    "fragmentUpSpeed": 2.6,
-    "fragmentSpinMax": 8.0,
-    "fragmentLifetimeSec": 1.8,
-    "fragmentFadeSec": 0.45,
-    "extraDebrisMin": 6,
-    "extraDebrisMax": 8
+    "fragmentOutwardSpeed": 1.5,
+    "fragmentUpSpeed": 2.2,
+    "fragmentSpinMax": 5.5,
+    "fragmentLifetimeSec": 1.25,
+    "fragmentFadeSec": 0.4,
+    "extraDebrisMin": 1,
+    "extraDebrisMax": 2
   }
 }

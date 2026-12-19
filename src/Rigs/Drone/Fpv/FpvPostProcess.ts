@@ -136,8 +136,8 @@ const FpvFeedShader = {
   `,
 };
 
-/** UnrealBloom 설정 (수정사항 #2 명세 값). */
-export const BLOOM = { threshold: 0.88, strength: 0.38, radius: 0.35 } as const;
+/** UnrealBloom 설정 (과도한 발광 번짐 제거 — 깔끔한 스타일라이즈드 톤 유지). */
+export const BLOOM = { threshold: 1.15, strength: 0.06, radius: 0.2 } as const;
 
 export interface FpvPipelineOptions {
   readonly renderer: THREE.WebGLRenderer;

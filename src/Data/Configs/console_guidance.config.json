@@ -6,14 +6,14 @@
     "floorOffsetMeters": 0.012,
     "flowSpeedMetersPerSec": 2.6,
     "chevronSpacingMeters": 0.9,
-    "intensity": 2.4,
+    "intensity": 0.75,
     "dimAfterSortie": 0.3,
     "waypoints": [[-8.0, 11.5], [-7.3, 5.5], [-6.1, -2.0], [-5.35, -8.4], [-5.15, -11.4], [-4.75, -12.5], [-3.6, -12.75]]
   },
   "spotlight": {
     "color": "#C8F8FF",
     "heightAboveDeskMeters": 3.4,
-    "intensity": 150,
+    "intensity": 0,
     "angleDeg": 30,
     "penumbra": 0.55,
     "distanceMeters": 9

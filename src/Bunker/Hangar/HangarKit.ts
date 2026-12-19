@@ -12,8 +12,8 @@ import type { BunkerHangarConfig } from '../../Data/Configs/BunkerHangarConfig.t
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
 
 export const PALETTE = {
-  structure: VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min,
-  stripe: VolcanicPaletteTokens.SafetyStripeYellow.hex.min,
+  structure: '#C8CFD6',
+  stripe: '#E65C28',
   coldWhite: VolcanicPaletteTokens.FacilityColdWhite.hex.min,
   cyan: VolcanicPaletteTokens.RestorationCyan.hex.min,
   locked: VolcanicPaletteTokens.HeatDangerOrange.hex.min,
@@ -36,22 +36,22 @@ export interface HangarMaterials {
 
 export function createHangarMaterials(visuals: boolean): HangarMaterials {
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-  const floorPbr = VolcanicPaletteTokens.ExposedCivilizationFloor.pbr;
-  const led = (hex: string, intensity: number) => std({ color: hex, emissive: hex, emissiveIntensity: intensity, roughness: 0.4, metalness: 0, toneMapped: false });
+  const led = (hex: string, intensity: number) => std({ color: hex, emissive: hex, emissiveIntensity: intensity, roughness: 0.38, metalness: 0.05 });
   return {
-    // 짙은 산업용 철판·콘크리트 슬레이트 (#2B2F36, Roughness 0.62, Metallic 0.35)
-    structure: std({ color: PALETTE.structure, roughness: 0.62, metalness: 0.35 }),
-    concrete: std({ color: '#7D7973', roughness: 0.92, metalness: 0.02 }),
-    steel: std({ color: '#4A4F57', roughness: 0.48, metalness: Math.max(floorPbr.metallic.max, 0.7) }),
-    darkSteel: std({ color: '#23262B', roughness: 0.55, metalness: 0.6 }),
-    stripe: std({ color: PALETTE.stripe, roughness: 0.5, metalness: 0.1 }),
-    copper: std({ color: '#B87333', roughness: 0.38, metalness: 0.9 }),
-    rubber: std({ color: '#151719', roughness: 0.95, metalness: 0 }),
-    coldLed: led(PALETTE.coldWhite, 1.6),
-    cyanLed: led(PALETTE.cyan, 1.8),
-    lockedLed: led(PALETTE.locked, 1.9),
-    hazard: visuals ? std({ map: hazardStripeTexture(), roughness: 0.5, metalness: 0.1 }) : std({ color: PALETTE.stripe }),
-    grate: std({ color: '#30343B', roughness: 0.7, metalness: 0.55 }),
+    // 눈부심·무아레 없는 매끈한 새틴 화이트-그레이 연구소 패널 (#D4DBE2)
+    structure: std({ color: '#D4DBE2', roughness: 0.48, metalness: 0.06 }),
+    concrete: std({ color: '#AEB7C0', roughness: 0.65, metalness: 0.06 }),
+    steel: std({ color: '#9BA5B0', roughness: 0.36, metalness: 0.45 }),
+    darkSteel: std({ color: '#38404A', roughness: 0.48, metalness: 0.38 }),
+    stripe: std({ color: PALETTE.stripe, roughness: 0.42, metalness: 0.06 }),
+    copper: std({ color: '#D96426', emissive: '#8A3008', emissiveIntensity: 0.12, roughness: 0.32, metalness: 0.35 }),
+    rubber: std({ color: '#262C34', roughness: 0.88, metalness: 0.04 }),
+    // 눈부심/발광 번짐 없이 깨끗한 매트 백색·포인트 컬러
+    coldLed: std({ color: '#E8EFF5', emissive: '#CFDCE8', emissiveIntensity: 0.32, roughness: 0.35, metalness: 0 }),
+    cyanLed: led(PALETTE.cyan, 0.45),
+    lockedLed: led(PALETTE.locked, 0.45),
+    hazard: visuals ? std({ map: hazardStripeTexture(), roughness: 0.45, metalness: 0.06 }) : std({ color: PALETTE.stripe }),
+    grate: std({ color: '#8A949E', roughness: 0.5, metalness: 0.42 }),
   };
 }
 
@@ -129,32 +129,32 @@ export function strut(ctx: HangarBuildContext, from: THREE.Vector3Like, to: THRE
   return mesh;
 }
 
-/** 바닥 안전 구획선 (얇은 판, 바닥보다 살짝 위). */
-export function floorLine(ctx: HangarBuildContext, x: number, z: number, w: number, d: number, material?: THREE.Material): void {
+/** 바닥 안전 구획선 (얇은 판, 층별 yOffset으로 교차 Z-파이팅 방지). */
+export function floorLine(ctx: HangarBuildContext, x: number, z: number, w: number, d: number, material?: THREE.Material, yOffset = 0.008): void {
   if (!ctx.visuals) return;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), material ?? ctx.materials.stripe);
-  mesh.position.set(x, 0.006, z);
+  mesh.position.set(x, yOffset, z);
   mesh.renderOrder = 1;
   ctx.root.add(mesh);
 }
 
-/** 사각 구획 테두리 (4변). */
-export function floorFrame(ctx: HangarBuildContext, cx: number, cz: number, w: number, d: number, line = 0.12, material?: THREE.Material): void {
-  floorLine(ctx, cx, cz - d / 2, w, line, material);
-  floorLine(ctx, cx, cz + d / 2, w, line, material);
-  floorLine(ctx, cx - w / 2, cz, line, d, material);
-  floorLine(ctx, cx + w / 2, cz, line, d, material);
+/** 사각 구획 테두리 (4변 — 가로/세로 1mm 높이 분리로 모서리 Z-파이팅 완전 제거). */
+export function floorFrame(ctx: HangarBuildContext, cx: number, cz: number, w: number, d: number, line = 0.12, material?: THREE.Material, yOffset = 0.008): void {
+  floorLine(ctx, cx, cz - d / 2, w + line, line, material, yOffset);
+  floorLine(ctx, cx, cz + d / 2, w + line, line, material, yOffset);
+  floorLine(ctx, cx - w / 2, cz, line, d - line, material, yOffset + 0.0012);
+  floorLine(ctx, cx + w / 2, cz, line, d - line, material, yOffset + 0.0012);
 }
 
 let hazardCache: THREE.CanvasTexture | null = null;
 
-/** 노란·검정 사선 스트라이프 (#EAB308). */
+/** 화이트·세이프티 오렌지 연구소 사선 스트라이프 (#F26430). */
 export function hazardStripeTexture(): THREE.CanvasTexture {
   if (hazardCache) return hazardCache;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const g = canvas.getContext('2d')!;
-  g.fillStyle = '#16181B';
+  g.fillStyle = '#E8EEF3';
   g.fillRect(0, 0, 128, 128);
   g.fillStyle = PALETTE.stripe;
   for (let i = -128; i < 256; i += 64) {
@@ -187,7 +187,7 @@ export function signPanel(ctx: HangarBuildContext, lines: readonly SignLine[], w
   canvas.width = Math.max(64, Math.round(widthMeters * pxPerMeter));
   canvas.height = Math.max(32, Math.round(heightMeters * pxPerMeter));
   const g = canvas.getContext('2d')!;
-  g.fillStyle = opts.background ?? '#101215';
+  g.fillStyle = opts.background ?? '#132433';
   g.fillRect(0, 0, canvas.width, canvas.height);
   if (opts.border) {
     g.strokeStyle = opts.border;

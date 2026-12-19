@@ -797,23 +797,23 @@ function lerpPose(out: ArmPose, a: Readonly<ArmPose>, b: Readonly<ArmPose>, t: n
 }
 
 function createMaterials(trailColor: string, trailColorBack: string) {
-  const slate = VolcanicPaletteTokens.ExposedCivilizationFloor.hex.min;
   const cyan = VolcanicPaletteTokens.RestorationCyan.hex.min;
   const heat = VolcanicPaletteTokens.HeatDangerOrange.hex.min;
   // 풍화 금속 PBR 텍스처 (긁힘·그을음·녹). DataTexture라 검증 환경(Node)에서도 만들 수 있다
   const metal = (o: THREE.MeshStandardMaterialParameters, normal: number) =>
     ProceduralPbrTextureFactory.apply(new THREE.MeshStandardMaterial(o), 'metal', normal);
   return {
-    gunmetal: metal({ color: slate, metalness: 1, roughness: 1, flatShading: true, name: 'VM_Gunmetal' }, 0.6),
-    armor: metal({ color: '#6B7079', metalness: 1, roughness: 1, flatShading: true, name: 'VM_Armor' }, 0.7),
-    steelDark: metal({ color: '#4A5059', metalness: 1, roughness: 1, flatShading: true, name: 'VM_SteelDark' }, 0.6),
-    headSteel: metal({ color: '#8A9099', metalness: 1, roughness: 1, flatShading: true, name: 'VM_HeadSteel' }, 0.9),
-    faceSteel: metal({ color: '#B5B9BF', metalness: 1, roughness: 1, flatShading: true, name: 'VM_FaceSteel' }, 1.2),
-    chrome: new THREE.MeshStandardMaterial({ color: '#D7DCE2', metalness: 1.0, roughness: 0.14, name: 'VM_Chrome' }),
-    ventDark: new THREE.MeshStandardMaterial({ color: '#0E1013', metalness: 0.2, roughness: 0.9, name: 'VM_VentDark' }),
-    rubber: new THREE.MeshStandardMaterial({ color: '#1C1F24', metalness: 0, roughness: 0.85, name: 'VM_Rubber' }),
-    collar: new THREE.MeshStandardMaterial({ color: '#E8611C', metalness: 0.35, roughness: 0.5, flatShading: true, name: 'VM_PneumaticCollar' }),
-    yellow: new THREE.MeshStandardMaterial({ color: VolcanicPaletteTokens.IndustrialYellow.hex.min, metalness: 0.2, roughness: 0.55, flatShading: true, name: 'VM_IndustrialYellow' }),
+    // 클린 화이트 SF 연구소 해머 팔레트 (화이트 세라믹 + 다크 티타늄 + 세이프티 오렌지 + 시안 LED)
+    gunmetal: metal({ color: '#D7E0E8', metalness: 0.25, roughness: 0.42, flatShading: true, name: 'VM_Gunmetal' }, 0.35),
+    armor: new THREE.MeshStandardMaterial({ color: '#F1F5F9', metalness: 0.12, roughness: 0.34, flatShading: true, name: 'VM_Armor' }),
+    steelDark: metal({ color: '#5D6875', metalness: 0.65, roughness: 0.45, flatShading: true, name: 'VM_SteelDark' }, 0.45),
+    headSteel: metal({ color: '#46505C', metalness: 0.78, roughness: 0.38, flatShading: true, name: 'VM_HeadSteel' }, 0.65),
+    faceSteel: metal({ color: '#C6D1DC', metalness: 0.82, roughness: 0.32, flatShading: true, name: 'VM_FaceSteel' }, 0.8),
+    chrome: new THREE.MeshStandardMaterial({ color: '#E8EEF4', metalness: 0.95, roughness: 0.12, name: 'VM_Chrome' }),
+    ventDark: new THREE.MeshStandardMaterial({ color: '#1E242B', metalness: 0.25, roughness: 0.82, name: 'VM_VentDark' }),
+    rubber: new THREE.MeshStandardMaterial({ color: '#2F3742', metalness: 0.05, roughness: 0.8, name: 'VM_Rubber' }),
+    collar: new THREE.MeshStandardMaterial({ color: '#F26430', metalness: 0.22, roughness: 0.38, flatShading: true, name: 'VM_PneumaticCollar' }),
+    yellow: new THREE.MeshStandardMaterial({ color: '#F26430', metalness: 0.18, roughness: 0.4, flatShading: true, name: 'VM_IndustrialYellow' }),
     led: new THREE.MeshStandardMaterial({
       color: cyan,
       emissive: cyan,

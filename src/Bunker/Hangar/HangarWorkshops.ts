@@ -116,8 +116,8 @@ export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorksh
         bolt.position.set(wr.x + sx * (ps / 2 - 0.25), 0.41, z + sz * (ps / 2 - 0.25));
         ctx.root.add(bolt);
       }
-      box(ctx, [ps + 0.3, 0.02, 0.15], [wr.x, 0.01, z - ps / 2 - 0.2], { material: m.hazard, collider: 'none' });
-      box(ctx, [ps + 0.3, 0.02, 0.15], [wr.x, 0.01, z + ps / 2 + 0.2], { material: m.hazard, collider: 'none' });
+      box(ctx, [ps + 0.3, 0.016, 0.15], [wr.x, 0.018, z - ps / 2 - 0.2], { material: m.hazard, collider: 'none' });
+      box(ctx, [ps + 0.3, 0.016, 0.15], [wr.x, 0.018, z + ps / 2 + 0.2], { material: m.hazard, collider: 'none' });
       // 구리 전력 배선: 벽 전원반 → 바닥 케이블 트레이 → 받침대 단자함
       const panelX = halfW - 0.2;
       box(ctx, [0.3, 1.2, 0.8], [panelX, 2.2, z], { material: m.darkSteel, collider: 'none', name: 'PowerPanel' });
@@ -127,6 +127,40 @@ export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorksh
         strut(ctx, { x: panelX - 0.1, y: 0.06, z: z + dz }, { x: wr.x + ps / 2 + 0.05, y: 0.06, z: z + dz }, 0.035, m.copper);
       }
       box(ctx, [0.4, 0.3, 0.6], [wr.x + ps / 2 - 0.25, 0.51, z], { material: m.steel, collider: 'none', name: 'PedestalJunctionBox' });
+      // 우측 벽면 지열 용암 유리 탱크 (클린 화이트 연구소 레퍼런스 장식, 콜라이더 없음)
+      const podX = halfW - 1.25;
+      const podBase = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.8, 0.72, 24), m.structure);
+      podBase.position.set(podX, 0.36, z);
+      ctx.root.add(podBase);
+      const podAccent = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.035, 8, 32), m.stripe);
+      podAccent.rotation.x = Math.PI / 2;
+      podAccent.position.set(podX, 0.72, z);
+      ctx.root.add(podAccent);
+      const lavaCoreMat = new THREE.MeshStandardMaterial({
+        color: '#E86A1E',
+        emissive: '#B84208',
+        emissiveIntensity: 0.4,
+        roughness: 0.32,
+        metalness: 0.05,
+      });
+      const lavaCore = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1.95, 24), lavaCoreMat);
+      lavaCore.position.set(podX, 1.72, z);
+      ctx.root.add(lavaCore);
+      const podGlassMat = new THREE.MeshPhysicalMaterial({
+        color: '#FFF4EB',
+        transparent: true,
+        opacity: 0.22,
+        roughness: 0.08,
+        metalness: 0.05,
+        depthWrite: false,
+      });
+      const podGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 2.55, 24), podGlassMat);
+      podGlass.position.set(podX, 2.02, z);
+      ctx.root.add(podGlass);
+      const podCap = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.26, 24), m.structure);
+      podCap.position.set(podX, 3.38, z);
+      ctx.root.add(podCap);
+      strut(ctx, { x: podX, y: 3.5, z }, { x: halfW - 0.1, y: 3.9, z }, 0.14, m.copper);
       signPanel(ctx, [
         { text: bay.title, color: PALETTE.stripe, size: 0.3 },
         { text: `${bay.ko} · 전력 배선 완료`, color: '#F0F8FF', size: 0.22 },

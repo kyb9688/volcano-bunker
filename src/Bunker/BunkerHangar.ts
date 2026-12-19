@@ -175,6 +175,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   let hemi: THREE.HemisphereLight | null = null;
   let sunLight: THREE.DirectionalLight | null = null;
   let envScene: THREE.Scene | null = null;
+  let baseFogDensity: number | null = null;
 
   return {
     root,
@@ -214,7 +215,12 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       const L = cfg.lighting;
       if (hemi) hemi.intensity = L.exteriorHemisphereIntensity + (L.bunkerHemisphereIntensity - L.exteriorHemisphereIntensity) * blend;
       if (sunLight) sunLight.intensity = L.exteriorSunIntensity + (L.bunkerSunIntensity - L.exteriorSunIntensity) * blend;
-      if (envScene) envScene.environmentIntensity = L.exteriorEnvironmentIntensity + (L.bunkerEnvironmentIntensity - L.exteriorEnvironmentIntensity) * blend;
+      if (envScene) {
+        envScene.environmentIntensity = L.exteriorEnvironmentIntensity + (L.bunkerEnvironmentIntensity - L.exteriorEnvironmentIntensity) * blend;
+        if (baseFogDensity !== null && envScene.fog instanceof THREE.FogExp2) {
+          envScene.fog.density = baseFogDensity * Math.max(0, 1 - blend);
+        }
+      }
       // Step 6: 가공 설비는 사람이 어디 있든(드론 출격 중에도) 매 프레임 정련을 진행한다
       processing.update(dt, timeSec);
       // 실내 작업등은 실내 시점일 때만 켠다 (외부 출격 중에는 렌더 비용 절약). 열추출기 압축 임계 때 1.45배 서지
@@ -228,6 +234,7 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       hemi = h;
       sunLight = s;
       envScene = sc ?? null;
+      baseFogDensity = sc && sc.fog instanceof THREE.FogExp2 ? sc.fog.density : null;
     },
   };
 }

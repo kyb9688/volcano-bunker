@@ -114,10 +114,10 @@ export class DroneControlConsole implements IInteractable {
     };
     const yaw = this.root.rotation.y;
 
-    // 받침대 + 경사 패널 (물리는 책상 본체 하나 + 모니터 하나)
+    // 받침대 + 경사 패널 (클린 화이트 SF 연구소 데스크)
     const deskCollider = fixedBox(ctx, [1.7, deskH, 0.85], toRoot(0, deskH / 2, 0), new THREE.Euler(0, yaw, 0), 'fixture');
-    const deskMesh = box(ctx, [1.7, deskH - 0.12, 0.85], [0, (deskH - 0.12) / 2, 0], { material: m.darkSteel, collider: 'none', parent: this.root, name: 'ConsoleDesk' }).mesh;
-    const panel = box(ctx, [1.72, 0.08, 0.92], [0, deskH - 0.02, 0.06], { material: m.steel, collider: 'none', parent: this.root, rotX: 0.32, name: 'ConsoleSlantedPanel' }).mesh;
+    const deskMesh = box(ctx, [1.7, deskH - 0.12, 0.85], [0, (deskH - 0.12) / 2, 0], { material: m.structure, collider: 'none', parent: this.root, name: 'ConsoleDesk' }).mesh;
+    const panel = box(ctx, [1.76, 0.08, 0.94], [0, deskH - 0.02, 0.06], { material: m.structure, collider: 'none', parent: this.root, rotX: 0.24, name: 'ConsoleSlantedPanel' }).mesh;
     if (ctx.visuals) {
       // 패널 버튼·LED 줄
       for (let i = 0; i < 6; i++) {
@@ -160,6 +160,27 @@ export class DroneControlConsole implements IInteractable {
       screen.rotation.x = -0.08;
       screen.name = 'ConsoleMonitorScreen';
       this.root.add(screen);
+      // 좌우 플로팅 청록 홀로그램 보조 모니터 2장 (레퍼런스 좌측 콘솔 3스크린 구성)
+      const holoSideMat = new THREE.MeshBasicMaterial({
+        color: PALETTE.cyan,
+        transparent: true,
+        opacity: 0.26,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      for (const sx of [-1, 1]) {
+        const sideScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.54), holoSideMat);
+        sideScreen.position.set(sx * 1.08, this.monitorCenterLocal.y - 0.04, this.monitorCenterLocal.z + 0.14);
+        sideScreen.rotation.y = -sx * 0.34;
+        this.root.add(sideScreen);
+        const sideBorder = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.PlaneGeometry(0.68, 0.54)),
+          new THREE.LineBasicMaterial({ color: PALETTE.cyan, transparent: true, opacity: 0.85 }),
+        );
+        sideBorder.position.copy(sideScreen.position);
+        sideBorder.rotation.copy(sideScreen.rotation);
+        this.root.add(sideBorder);
+      }
       signPanel(ctx, [{ text: 'DRN-01 REMOTE LINK', color: PALETTE.cyan, size: 0.5 }, { text: '드론 원격 관제 콘솔', color: '#F0F8FF', size: 0.38 }], 0.9, 0.16, [0, this.monitorCenterLocal.y + MONITOR_H / 2 + 0.14, this.monitorCenterLocal.z - 0.0], 0, { parent: this.root, emissive: 0.8 });
     }
     this.previewCamera = new THREE.PerspectiveCamera(78, PREVIEW_W / PREVIEW_H, 0.05, 400);
