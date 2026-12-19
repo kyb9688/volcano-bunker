@@ -186,6 +186,13 @@ async function boot(): Promise<void> {
   const viewmodelSun = new THREE.DirectionalLight(atmosphere.sunColor, 2.4);
   viewmodelSun.position.copy(sun.position).normalize();
   viewmodelScene.add(viewmodelSun);
+  // 뷰모델 전용 보조광: 화산 하늘색이 어두워도 곡괭이의 강철·크롬·주황 도색 대비가 죽지 않게 좌상단 쿨 필과 우상단 웜 림을 따로 준다
+  const viewmodelFill = new THREE.DirectionalLight('#CFE2F4', 1.25);
+  viewmodelFill.position.set(-0.55, 0.75, 0.55);
+  viewmodelScene.add(viewmodelFill);
+  const viewmodelRim = new THREE.DirectionalLight('#FFB27A', 0.95);
+  viewmodelRim.position.set(0.85, 0.4, -0.9);
+  viewmodelScene.add(viewmodelRim);
   // 수정사항 #2: 화산 하늘 PMREM 환경맵 (금속 해머가 검은 덩어리로 죽지 않게 반사·간접광 근원)
   const volcanicEnvironment = atmosphere.environment(renderer);
   let roomEnvironment: THREE.Texture | null = null;
@@ -720,10 +727,12 @@ async function boot(): Promise<void> {
     finale?.update(dt);
     interaction?.update(dt);
     carry?.update(dt);
-    const activeRigPos = exosuit?.isActive ? exosuit.interpolatedPosition : human?.isActive ? human.interpolatedPosition : null;
-    const insideBunker = activeRigPos ? hangar?.containsWorldPoint(activeRigPos) ?? false : false;
+    // 카메라(눈) 기준 실내 판정: 콘솔 줌 전환처럼 리그가 잠깐 비활성일 때도 실내 조명이 꺼지지 않고,
+    // 실내에서는 외부 화산재·불씨 파티클이 벽·천장을 뚫고 떠다니지 않는다
+    const insideBunker = hangar ? hangar.containsWorldPoint(camera.position) : false;
     hangar?.update(dt, elapsed, insideBunker);
     consoleGuidance?.update(dt, elapsed, camera.position);
+    expedition?.world.setAshIndoor(insideBunker);
 
     // 시점 감독: 피날레 원테이크 → 단말기 포커스 → 복원대 포커스 → 콘솔 전환 → 활성 기체의 눈 앵커
     const override = finale?.cameraOverride.active
@@ -796,7 +805,7 @@ async function boot(): Promise<void> {
     const eye = drone.getCameraAnchor().node;
     eye.updateWorldMatrix(true, false);
     eye.getWorldPosition(eyeWorld);
-    atmosphere.update(camera.position, drone.isActive ? drone.interpolatedPosition : camera.position, drone.isActive);
+    atmosphere.update(camera.position, drone.isActive ? drone.interpolatedPosition : camera.position, true);
     // 출격 중에는 화산 하늘 환경맵, 벙커 안에서는 실내 환경맵 (같은 PMREM 규격이라 셰이더 재컴파일 없음)
     const wantEnv = drone.isActive || !roomEnvironment ? volcanicEnvironment : roomEnvironment;
     if (scene.environment !== wantEnv) scene.environment = wantEnv;

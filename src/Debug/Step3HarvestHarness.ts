@@ -18,6 +18,7 @@ import type { DroneRig } from '../Rigs/Drone/DroneRig.ts';
 import type { FpvHud } from '../Rigs/Drone/Fpv/FpvHud.ts';
 import { probeStage1Spectrum } from './AudioSpectrumProbe.ts';
 import { AIM_TEST_DRONE_POSITION, SPLASH_TEST_DRONE_POSITION } from './Step3NodeField.ts';
+import { isDebugMode } from './DebugMode.ts';
 
 export interface Step3HarnessDeps {
   readonly bus: GameEventBus;
@@ -49,7 +50,7 @@ export class Step3HarvestHarness {
       color: '#F0F8FF', background: 'rgba(43,47,54,0.7)', font: '11px/1.4 Consolas, monospace', opacity: '0', transition: 'opacity 0.4s',
     } satisfies Partial<CSSStyleDeclaration>);
     document.body.append(this.toast);
-    window.addEventListener('keydown', (e) => this.onKey(e));
+    if (isDebugMode()) window.addEventListener('keydown', (e) => this.onKey(e));
     const tool = deps.kit.tool;
     tool.onStrikeExecuted.subscribe((c) => {
       this.strikeLog.push({ t: performance.now(), arm: c.armSide, tier: c.toolTier, target: c.targetNodeId });

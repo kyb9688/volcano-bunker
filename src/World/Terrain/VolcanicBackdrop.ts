@@ -279,7 +279,7 @@ export function buildAshAndEmbers(timed: Array<(t: number) => void>): THREE.Poin
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
-  const uniforms = { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() } };
+  const uniforms = { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uIndoor: { value: 0 } };
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -288,6 +288,7 @@ export function buildAshAndEmbers(timed: Array<(t: number) => void>): THREE.Poin
       attribute vec4 aSeed;
       uniform float uTime;
       uniform vec3 uCam;
+      uniform float uIndoor;
       varying float vKind;
       varying float vAlpha;
       void main() {
@@ -306,7 +307,7 @@ export function buildAshAndEmbers(timed: Array<(t: number) => void>): THREE.Poin
         gl_Position = projectionMatrix * mv;
         gl_PointSize = mix(26.0, 18.0, kind) / max(0.5, -mv.z);
         vKind = kind;
-        vAlpha = smoothstep(12.0, 4.0, length(rel.xz)) * mix(0.55, 0.9 + 0.1 * sin(uTime * 7.0 + aSeed.x * 40.0), kind);
+        vAlpha = smoothstep(12.0, 4.0, length(rel.xz)) * mix(0.55, 0.9 + 0.1 * sin(uTime * 7.0 + aSeed.x * 40.0), kind) * (1.0 - uIndoor);
       }`,
     fragmentShader: /* glsl */ `
       varying float vKind;

@@ -67,7 +67,8 @@ export class PerformanceOverlay {
     this.visible = new URLSearchParams(window.location.search).get('perf') === '1';
     this.root.style.display = this.visible ? 'block' : 'none';
 
-    window.addEventListener('keydown', (e) => {
+    // F3/F4 단축키는 개발자 모드(?debug=1)나 ?perf=1 진단 세션에서만 받는다
+    if (this.visible || new URLSearchParams(window.location.search).get('debug') === '1') window.addEventListener('keydown', (e) => {
       if (e.code === 'F3') {
         e.preventDefault();
         this.visible = !this.visible;

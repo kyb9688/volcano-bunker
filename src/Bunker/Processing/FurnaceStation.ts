@@ -80,7 +80,7 @@ export class FurnaceStation extends BaseProcessingStation {
     for (const [sx, sy, x, y] of [[0.72, 0.05, 0, 1.0], [0.72, 0.05, 0, 0.64], [0.05, 0.37, -0.335, 0.82], [0.05, 0.37, 0.335, 0.82]] as const) f.box([sx, sy, 0.04], [x, y, 0.515], m.steel);
     // 쇳물 주둥이 → 주형
     f.box([0.16, 0.08, 0.22], [0, 0.6, 0.6], m.steel);
-    this.stream = f.mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.2, 10), new THREE.MeshStandardMaterial({ color: '#331000', emissive: this.spectacle.peakColor, emissiveIntensity: 5, toneMapped: false }), [0, 0.47, 0.68], f.group, 'MoltenStream');
+    this.stream = f.mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.2, 24), new THREE.MeshStandardMaterial({ color: '#331000', emissive: this.spectacle.peakColor, emissiveIntensity: 5, toneMapped: false }), [0, 0.47, 0.68], f.group, 'MoltenStream');
     this.stream.visible = false;
     f.box([0.62, 0.22, 0.36], [0, 0.11, 0.74], m.steel, f.group, 'CastingMold');
     this.moldMaterial = new THREE.MeshStandardMaterial({ color: '#2A2520', emissive: this.spectacle.peakColor, emissiveIntensity: 0, roughness: 0.5, toneMapped: false });
@@ -93,7 +93,7 @@ export class FurnaceStation extends BaseProcessingStation {
     // 측면 배기관 (증기 분출)
     f.pipe([-0.5, 1.3, -0.62], [-0.5, 2.25, -0.62], 0.08, m.steel);
     f.pipe([-0.5, 2.25, -0.62], [-0.85, 2.25, -0.62], 0.07, m.steel);
-    f.mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.06, 12), m.darkSteel, [-0.87, 2.25, -0.62]).rotation.z = Math.PI / 2;
+    f.mesh(new THREE.CylinderGeometry(0.1, 0.08, 0.06, 24), m.darkSteel, [-0.87, 2.25, -0.62]).rotation.z = Math.PI / 2;
     // 우측 철제 레버 (받침 + 축 + 팔 + 붉은 손잡이)
     const leverBase = f.box([0.24, 0.5, 0.32], [0.9, 0.73, 0.25], m.darkSteel, f.group, 'FurnaceLeverBase');
     f.pipe([0.76, 1.0, 0.25], [1.04, 1.0, 0.25], 0.045, m.steel);
@@ -102,7 +102,7 @@ export class FurnaceStation extends BaseProcessingStation {
     this.leverPivot.rotation.x = this.rest;
     f.group.add(this.leverPivot);
     const arm = f.box([0.06, 0.62, 0.06], [0, 0.31, 0], m.steel, this.leverPivot, 'FurnaceLeverArm');
-    const grip = f.mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 12), new THREE.MeshStandardMaterial({ color: '#B3261E', roughness: 0.45, metalness: 0.2 }), [0, 0.64, 0], this.leverPivot, 'FurnaceLeverGrip');
+    const grip = f.mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.22, 24), new THREE.MeshStandardMaterial({ color: '#B3261E', roughness: 0.45, metalness: 0.2 }), [0, 0.64, 0], this.leverPivot, 'FurnaceLeverGrip');
     grip.rotation.z = Math.PI / 2;
     const leverCollider = f.collider([0.32, 0.95, 0.56], [0.92, 1.0, 0.3]);
     // 좌측 경사 배출 트레이 (받침 + 테두리)

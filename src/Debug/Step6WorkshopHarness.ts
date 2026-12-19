@@ -21,6 +21,7 @@ import type { BunkerHud } from '../Bunker/Interaction/BunkerHud.ts';
 import type { BaseProcessingStation } from '../Bunker/Processing/BaseProcessingStation.ts';
 import type { HumanBunkerRig } from '../Rigs/Human/HumanBunkerRig.ts';
 import type { Step5BunkerHarness } from './Step5BunkerHarness.ts';
+import { isDebugMode } from './DebugMode.ts';
 
 export interface Step6HarnessDeps {
   readonly bus: GameEventBus;
@@ -58,7 +59,7 @@ export class Step6WorkshopHarness {
     deps.bus.subscribe('ProcessingOutputCollected', (e) => rec('ProcessingOutputCollected', `${e.stationId} ${e.currency} +${e.amount} = ${e.newTotal} (${e.via})`));
     deps.bus.subscribe('BunkerInventoryChanged', (e) => rec('BunkerInventoryChanged', `${e.currency} = ${e.newAmount}`));
     deps.bus.subscribe('WorkshopPowerSurge', (e) => rec('WorkshopPowerSurge', `${e.stationId} ×${e.lightMultiplier}`));
-    window.addEventListener('keydown', (e) => this.onKey(e));
+    if (isDebugMode()) window.addEventListener('keydown', (e) => this.onKey(e));
     this.installApi();
   }
 

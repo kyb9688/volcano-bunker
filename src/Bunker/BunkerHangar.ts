@@ -169,6 +169,22 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   const d = cfg.hangarDimensions;
   const halfW = d.widthMeters / 2;
   const halfL = d.lengthMeters / 2;
+
+  // 벙커 메시 전부 그림자 받기·주기 (유리·반투명·표시판 발광면 제외) — 내부 스포트라이트 그림자가 바닥·장비에 떨어진다
+  if (visuals) {
+    root.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const solid = mats.some(
+        (mat) =>
+          mat instanceof THREE.MeshStandardMaterial &&
+          !mat.transparent &&
+          (mat.emissive.r + mat.emissive.g + mat.emissive.b < 0.15 || mat.emissiveIntensity < 0.5),
+      );
+      o.receiveShadow = true;
+      if (solid) o.castShadow = true;
+    });
+  }
   let blend = 1;
   let workLightSurge = 1;
   const coldLedBase = ctx.materials.coldLed.emissiveIntensity;
@@ -226,6 +242,8 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
       // 실내 작업등은 실내 시점일 때만 켠다 (외부 출격 중에는 렌더 비용 절약). 열추출기 압축 임계 때 1.45배 서지
       const surge = processing.lightSurgeMultiplier;
       for (const light of structure.workLights) light.intensity = L.workLightIntensity * blend * surge;
+      for (const spot of structure.keySpots) spot.intensity = (spot.userData.baseIntensity as number) * blend;
+      for (const accent of structure.accentLights) accent.intensity = (accent.userData.baseIntensity as number) * blend;
       ctx.materials.coldLed.emissiveIntensity = coldLedBase * surge;
       workLightSurge = surge;
       if (bench.spot) bench.spot.intensity = L.benchSpotIntensity * Math.max(blend, bench.cameraOverride.active ? 1 : 0);

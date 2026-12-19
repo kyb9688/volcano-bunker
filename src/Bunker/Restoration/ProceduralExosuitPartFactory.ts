@@ -137,7 +137,7 @@ export class RestoredPartModel {
   }
 
   /** 축(axis) 방향 원기둥. */
-  cyl(r0: number, r1: number, length: number, axis: 'x' | 'y' | 'z', x: number, y: number, z: number, material: THREE.Material, parent: THREE.Object3D = this.root, radial = 14): THREE.Mesh {
+  cyl(r0: number, r1: number, length: number, axis: 'x' | 'y' | 'z', x: number, y: number, z: number, material: THREE.Material, parent: THREE.Object3D = this.root, radial = 24): THREE.Mesh {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r0, r1, length, radial), material);
     mesh.position.set(x, y, z);
     if (axis === 'x') mesh.rotation.z = Math.PI / 2;

@@ -20,6 +20,7 @@ import type { FpvEffectState } from '../Rigs/Drone/Fpv/FpvEffectState.ts';
 import type { FpvHud } from '../Rigs/Drone/Fpv/FpvHud.ts';
 import type { DesktopInput } from '../Rigs/Shared/DesktopInput.ts';
 import { DRONE_SPAWN } from './Step2TestRange.ts';
+import { isDebugMode } from './DebugMode.ts';
 
 export interface Step2HarnessDeps {
   readonly bus: GameEventBus;
@@ -79,7 +80,7 @@ export class Step2DebugHarness {
     } satisfies Partial<CSSStyleDeclaration>);
     document.body.append(this.splash, this.help, this.graph);
 
-    window.addEventListener('keydown', (e) => this.onKey(e));
+    if (isDebugMode()) window.addEventListener('keydown', (e) => this.onKey(e));
     deps.bus.subscribe('GameStateChanged', () => this.refreshSplash());
     deps.cargo.announce();
     if (!deps.exterior) {
@@ -174,27 +175,35 @@ export class Step2DebugHarness {
 
   private refreshSplash(): void {
     const linked = this.d.gsm.current === GameState.DRONE_SORTIE_FPV;
+    const q = <T extends HTMLElement>(sel: string) => this.splash.querySelector<T>(sel)!;
     if (this.d.bunkerMode && !linked) {
-      this.splash.querySelector<HTMLElement>('.title')!.textContent = 'VB-01 // HANGAR';
-      this.splash.querySelector<HTMLElement>('.sub')!.textContent = '클릭하면 벙커 1인칭 조작을 시작합니다 (콘솔에서 [E]로 드론 출격)';
+      q('.eyebrow-text').textContent = 'VB-01 // HANGAR BAY';
+      q('.title').textContent = 'VOLCANO BUNKER';
+      q('.sub').textContent = '화산재에 묻힌 벙커를 다시 가동하라';
+      q('.keys').innerHTML = keyHint([['WASD', '이동'], ['마우스', '시선'], ['E', '상호작용']]);
+      q('.cta').textContent = '클릭하여 시작';
       return;
     }
-    this.splash.querySelector<HTMLElement>('.title')!.textContent = linked ? 'LINK PAUSED' : 'DRN-01 // REMOTE LINK';
-    this.splash.querySelector<HTMLElement>('.sub')!.textContent = linked ? '클릭하면 조종을 이어 갑니다' : '클릭하면 드론과 연결해 출격합니다';
+    q('.eyebrow-text').textContent = linked ? 'DRN-01 // LINK PAUSED' : 'DRN-01 // REMOTE LINK';
+    q('.title').textContent = linked ? 'LINK PAUSED' : 'REMOTE LINK';
+    q('.sub').textContent = linked ? '클릭하면 조종을 이어 갑니다' : '클릭하면 드론과 연결해 출격합니다';
+    q('.keys').innerHTML = keyHint([['WASD', '이동'], ['마우스', '시선'], ['좌클릭', '타격'], ['우클릭', '스캔']]);
+    q('.cta').textContent = linked ? '클릭하여 재개' : '클릭하여 출격';
   }
 
   private buildSplash(): HTMLDivElement {
     const el = document.createElement('div');
-    el.innerHTML = `<div class="title">DRN-01 // REMOTE LINK</div><div class="sub">클릭하면 드론과 연결해 출격합니다</div>
-      <div class="keys">WASD 이동 · 마우스 시선 · 클릭/홀드 치즐 타격 · 1/2/3 치즐 Power Lv.1/4/7 · P/O Power/Speed +1 · R 노드 복구 · V 조준 시험 위치 · B 전이 시험 위치
-        · G 게이지 15% · H 구역 열기 · J/F/X 적재 +4/가득/비움 · T 카메라 그래프 · \` 검증 결과 · F3 성능 · F4 그래픽 품질</div>`;
-    Object.assign(el.style, {
-      position: 'fixed', inset: '0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px',
-      background: 'rgba(28,31,36,0.55)', color: '#F0F8FF', font: '600 14px/1.5 Consolas, "D2Coding", monospace', zIndex: '20', cursor: 'pointer',
-      textAlign: 'center', letterSpacing: '0.06em',
-    } satisfies Partial<CSSStyleDeclaration>);
-    (el.querySelector('.title') as HTMLElement).style.cssText = 'font-size:26px;color:#00E5FF;letter-spacing:0.2em';
-    (el.querySelector('.keys') as HTMLElement).style.cssText = 'max-width:720px;opacity:0.75;font-size:12px;margin-top:12px';
+    el.className = 'vb-splash';
+    el.innerHTML = `
+      <div class="vb-splash-card">
+        <div class="vb-splash-eyebrow"><i class="live"></i><span class="eyebrow-text">VB-01 // HANGAR BAY</span></div>
+        <div class="title">VOLCANO BUNKER</div>
+        <div class="sub">화산재에 묻힌 벙커를 다시 가동하라</div>
+        <div class="vb-splash-rule"></div>
+        <div class="keys"></div>
+        <div class="cta">클릭하여 시작</div>
+      </div>
+      <div class="vb-splash-foot">VOLCANO BUNKER · VB-01</div>`;
     el.addEventListener('click', () => {
       if (!this.d.bunkerMode) this.startSortie();
       this.d.input.requestLock();
@@ -310,4 +319,9 @@ export class Step2DebugHarness {
     };
     (window as unknown as { __volcano: { debug: typeof api } }).__volcano = { debug: api };
   }
+}
+
+/** 시작 오버레이의 핵심 조작 한 줄 (디버그 단축키는 절대 넣지 않는다). */
+function keyHint(items: ReadonlyArray<readonly [string, string]>): string {
+  return items.map(([key, label]) => `<span class="hint"><kbd>${key}</kbd>${label}</span>`).join('<i class="sep">·</i>');
 }

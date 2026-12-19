@@ -132,7 +132,7 @@ export class DroneControlConsole implements IInteractable {
     this.stick.position.set(-0.05, deskH + 0.04, 0.2);
     this.root.add(this.stick);
     if (ctx.visuals) {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.05, 16), m.rubber);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.05, 24), m.rubber);
       this.stick.add(base);
       strut(ctx, { x: 0, y: 0, z: 0 }, { x: 0, y: 0.2, z: 0 }, 0.016, m.steel, this.stick);
       const knob = new THREE.Mesh(new THREE.SphereGeometry(0.038, 12, 10), m.lockedLed);

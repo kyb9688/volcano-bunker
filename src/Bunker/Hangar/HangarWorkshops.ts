@@ -112,7 +112,7 @@ export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorksh
     if (ctx.visuals) {
       // 받침대 볼트 앵커 + 안전 테두리
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 8), m.steel);
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 16), m.steel);
         bolt.position.set(wr.x + sx * (ps / 2 - 0.25), 0.41, z + sz * (ps / 2 - 0.25));
         ctx.root.add(bolt);
       }
@@ -175,7 +175,7 @@ export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorksh
       ctx.root.add(flange);
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
-        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.06, 6), m.darkSteel);
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.06, 12), m.darkSteel);
         bolt.position.set(wr.socketX + Math.cos(a) * 0.35, 0.1, z + Math.sin(a) * 0.35);
         ctx.root.add(bolt);
       }
@@ -184,7 +184,7 @@ export function buildHangarWorkshops(ctx: HangarBuildContext, deps: HangarWorksh
       ring.rotation.x = Math.PI / 2;
       ring.position.set(wr.socketX, 0.09, z);
       ctx.root.add(ring);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 16), m.darkSteel);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 24), m.darkSteel);
       cap.position.set(wr.socketX, 0.1, z);
       ctx.root.add(cap);
     }

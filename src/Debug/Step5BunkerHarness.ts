@@ -23,6 +23,7 @@ import type { FpvHud } from '../Rigs/Drone/Fpv/FpvHud.ts';
 import type { FpvPostProcess } from '../Rigs/Drone/Fpv/FpvPostProcess.ts';
 import type { DroneViewmodel } from '../Rigs/Drone/DroneViewmodel.ts';
 import type { HumanBunkerRig, HumanMoveInput } from '../Rigs/Human/HumanBunkerRig.ts';
+import { isDebugMode } from './DebugMode.ts';
 
 export interface Step5HarnessDeps {
   readonly rapier: typeof RAPIER;
@@ -65,7 +66,7 @@ export class Step5BunkerHarness {
       font: '600 12px Consolas, monospace', zIndex: '30', opacity: '0', transition: 'opacity 0.3s', pointerEvents: 'none',
     } satisfies Partial<CSSStyleDeclaration>);
     document.body.appendChild(this.toast);
-    window.addEventListener('keydown', (e) => this.onKey(e));
+    if (isDebugMode()) window.addEventListener('keydown', (e) => this.onKey(e));
     this.installApi();
   }
 

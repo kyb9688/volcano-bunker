@@ -610,7 +610,7 @@ export abstract class BaseProcessingStation implements IProcessingStation, IAtta
     const s = spec.side;
     // 호퍼 측면 자석 파이프 플랜지: 짧은 관 + 볼트 플랜지 + 잠금 링
     f.pipe([fx - s * 0.12, fy, fz], [fx + s * 0.1, fy, fz], 0.085, this.m.steel);
-    const flange = f.mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 18), this.m.darkSteel, [fx + s * 0.12, fy, fz]);
+    const flange = f.mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 24), this.m.darkSteel, [fx + s * 0.12, fy, fz]);
     flange.rotation.z = Math.PI / 2;
     this.flangeRing = new THREE.MeshStandardMaterial({ color: '#3A4048', emissive: '#3A4048', emissiveIntensity: 0.25, roughness: 0.4, toneMapped: false });
     const ring = f.mesh(new THREE.TorusGeometry(0.115, 0.018, 8, 22), this.flangeRing, [fx + s * 0.145, fy, fz], f.group, 'FeedFlangeLockRing');

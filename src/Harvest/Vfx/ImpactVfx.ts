@@ -404,9 +404,9 @@ export class ImpactVfx {
     return this.lastShatter;
   }
 
-  /** 검증용: 섬광 상태. */
-  get flashState(): { active: boolean; intensity: number; count: number; color: string } {
-    return { active: this.flashRemaining > 0, intensity: this.flash.intensity, count: this.flashCount, color: `#${this.flash.color.getHexString().toUpperCase()}` };
+  /** 검증용: 섬광 상태 (peak = 발동 순간 설정 세기, intensity = 현재 감쇄 중 세기). */
+  get flashState(): { active: boolean; intensity: number; peak: number; count: number; color: string } {
+    return { active: this.flashRemaining > 0, intensity: this.flash.intensity, peak: this.flashPeak, count: this.flashCount, color: `#${this.flash.color.getHexString().toUpperCase()}` };
   }
 
   /**

@@ -266,11 +266,11 @@ export class PartRestorationBench {
       teeth.position.set(-side * 0.003, th + 0.11, 0);
       jaw.add(teeth);
       // 유압 실린더 (턱 바깥)
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 12), m.steel);
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.14, 24), m.steel);
       cyl.rotation.z = Math.PI / 2;
       cyl.position.set(side * 0.13, th + 0.06, 0);
       jaw.add(cyl);
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 8), m.copper);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.12, 12), m.copper);
       rod.rotation.z = Math.PI / 2;
       rod.position.set(side * 0.06, th + 0.06, 0);
       jaw.add(rod);
@@ -302,10 +302,10 @@ export class PartRestorationBench {
       coil.position.y = 0.05 + k * 0.014;
       this.nozzle.add(coil);
     }
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.16, 12), m.steel);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.16, 24), m.steel);
     barrel.position.y = 0.12;
     this.nozzle.add(barrel);
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.1, 12), m.rubber);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.1, 24), m.rubber);
     grip.position.y = 0.24;
     this.nozzle.add(grip);
     const guard = new THREE.Mesh(new THREE.TorusGeometry(0.03, 0.004, 6, 12, Math.PI), m.stripe);
@@ -380,7 +380,7 @@ export class PartRestorationBench {
     this.switchPivot.position.set(switchAt[0], top + 0.07, switchAt[2]);
     this.switchPivot.name = 'PowerToggleLever';
     f.group.add(this.switchPivot);
-    const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.09, 8), m.steel);
+    const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.009, 0.09, 12), m.steel);
     lever.position.y = 0.045;
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), m.lockedLed.clone());
     knob.position.y = 0.092;
@@ -398,11 +398,11 @@ export class PartRestorationBench {
       const halfW = hc.hangarDimensions.widthMeters / 2;
       const boomFrom = new THREE.Vector3(-halfW + 0.3, lampAt[1], lampAt[2]);
       const boomTo = new THREE.Vector3(lampAt[0], lampAt[1], lampAt[2]);
-      const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, boomFrom.distanceTo(boomTo), 8), m.darkSteel);
+      const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, boomFrom.distanceTo(boomTo), 16), m.darkSteel);
       boom.position.copy(boomFrom).add(boomTo).multiplyScalar(0.5);
       boom.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), boomTo.clone().sub(boomFrom).normalize());
       ctx.root.add(boom);
-      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 0.4, 14, 1, true), m.darkSteel);
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.32, 0.4, 24, 1, true), m.darkSteel);
       head.position.set(lampAt[0], lampAt[1] - 0.2, lampAt[2]);
       ctx.root.add(head);
       const lens = new THREE.Mesh(new THREE.CircleGeometry(0.3, 18), m.coldLed);
