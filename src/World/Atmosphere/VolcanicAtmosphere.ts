@@ -187,7 +187,8 @@ export class VolcanicAtmosphere {
     if (!sun) return;
     if (this.renderer) this.renderer.shadowMap.autoUpdate = shadowsOn;
     if (!shadowsOn) return;
-    const texel = (this.opts.shadowExtentMeters * 2) / this.opts.shadowMapSize;
+    // 품질 단계가 그림자 맵 크기를 바꿀 수 있으므로 실제 크기로 스냅한다
+    const texel = (this.opts.shadowExtentMeters * 2) / sun.shadow.mapSize.x;
     this.snap.set(Math.round(focus.x / texel) * texel, Math.round(focus.y / texel) * texel, Math.round(focus.z / texel) * texel);
     sun.target.position.copy(this.snap);
     sun.position.copy(this.snap).addScaledVector(this.sunDir, 80);

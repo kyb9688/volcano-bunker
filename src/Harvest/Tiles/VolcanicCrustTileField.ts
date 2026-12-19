@@ -430,6 +430,26 @@ export class VolcanicCrustTileField implements HarvestTargetSource {
 
   // ───────────── 조회 ─────────────
 
+  /**
+   * 품질 단계: 상세(베벨·옆면) LOD로 그리는 거리 배율 (1 = 기본). 낮추면 가까운 청크만 상세하게 그린다.
+   * LOD 거리만 바꾸므로 셰이더 재컴파일이 없다.
+   */
+  setLodScale(scale: number): void {
+    for (const chunk of this.chunks) {
+      const far = chunk.mesh?.levels[1];
+      if (!far) continue;
+      const base = (far.object.userData.baseLodDistance ??= far.distance) as number;
+      far.distance = base * scale;
+    }
+  }
+
+  /** 품질 단계: 광물 소품이 그림자를 드리울지 (그림자 패스에 수십만 삼각형이 추가로 들어간다). */
+  setMineralShadows(on: boolean): void {
+    this.minerals?.root.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.castShadow = on;
+    });
+  }
+
   get all(): readonly CrustTile[] {
     return this.tiles;
   }
