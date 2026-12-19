@@ -170,19 +170,28 @@ export function buildBunkerHangar(o: BunkerHangarOptions): BunkerHangar {
   const halfW = d.widthMeters / 2;
   const halfL = d.lengthMeters / 2;
 
-  // 벙커 메시 전부 그림자 받기·주기 (유리·반투명·표시판 발광면 제외) — 내부 스포트라이트 그림자가 바닥·장비에 떨어진다
+  // 벙커 메시 그림자 설정: 큰 구조물·설비만 그림자를 드리우고, 작은 볼트·LED·표시판은 제외해 그림자 패스 드로우콜을 억제한다.
+  // 모든 불투명 표준 재질 메시는 그림자를 받고(내부 스포트라이트 빛 웅덩이), 바닥·벽·장비에 그림자가 떨어진다.
   if (visuals) {
+    const size = new THREE.Vector3();
     root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const solid = mats.some(
-        (mat) =>
-          mat instanceof THREE.MeshStandardMaterial &&
-          !mat.transparent &&
-          (mat.emissive.r + mat.emissive.g + mat.emissive.b < 0.15 || mat.emissiveIntensity < 0.5),
+        (mat) => mat instanceof THREE.MeshStandardMaterial && !mat.transparent && mat.emissive.r + mat.emissive.g + mat.emissive.b < 0.15,
       );
+      if (!(mats[0] instanceof THREE.MeshStandardMaterial) || mats.every((m) => m.transparent)) return;
       o.receiveShadow = true;
-      if (solid) o.castShadow = true;
+      if (!solid) return;
+      const geo = o.geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      if (!bb) return;
+      bb.getSize(size);
+      size.multiply(o.scale);
+      const maxDim = Math.max(size.x, size.y, size.z);
+      const midDim = Math.min(Math.max(size.x, size.y), Math.max(size.y, size.z), Math.max(size.x, size.z));
+      if (maxDim >= 0.8 && midDim >= 0.12) o.castShadow = true;
     });
   }
   let blend = 1;

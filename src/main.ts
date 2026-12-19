@@ -690,6 +690,7 @@ async function boot(): Promise<void> {
   let elapsed = 0;
   let simElapsed = 0;
   let last = -1;
+  let lastZoneMode = '';
   renderer.setAnimationLoop((timestamp) => {
     const frameStart = performance.now();
     const frameMs = last < 0 ? FIXED_DT * 1000 : timestamp - last;
@@ -790,7 +791,13 @@ async function boot(): Promise<void> {
     }
     post.setFeedEnabled(layers.fpvFeedPass || !hangar);
     // 구역: 피날레 이후엔 에어락이 열려 안팎이 이어지므로 전체, 드론 조종 중엔 외부, 그 밖엔 격납고 실내
-    zones?.set(finale?.isRunning || exosuit?.isActive ? 'all' : drone.isActive && !override?.active ? 'exterior' : 'interior');
+    const zoneMode = finale?.isRunning || exosuit?.isActive ? 'all' : drone.isActive && !override?.active ? 'exterior' : 'interior';
+    zones?.set(zoneMode);
+    // 실내 스포트라이트 그림자는 정적이다: 구역이 바뀐 순간에만 한 번 그려 GPU·드로우콜을 아낀다 (외부는 아래 atmosphere.update가 매 프레임 갱신)
+    if (zones && zoneMode !== lastZoneMode) {
+      lastZoneMode = zoneMode;
+      if (zoneMode !== 'exterior') renderer.shadowMap.needsUpdate = true;
+    }
     // 콘솔 모니터(외부 해치 카메라): 가까이 있을 때만, 품질에 따라 0.5~1초마다 외부만 따로 그린다
     if (humanView && hangar && camera.position.distanceToSquared(hangar.console.root.getWorldPosition(consolePos)) < 14 * 14) {
       const interval = quality.tier === 'high' ? 0.5 : 1;
@@ -805,7 +812,7 @@ async function boot(): Promise<void> {
     const eye = drone.getCameraAnchor().node;
     eye.updateWorldMatrix(true, false);
     eye.getWorldPosition(eyeWorld);
-    atmosphere.update(camera.position, drone.isActive ? drone.interpolatedPosition : camera.position, true);
+    atmosphere.update(camera.position, drone.isActive ? drone.interpolatedPosition : camera.position, drone.isActive);
     // 출격 중에는 화산 하늘 환경맵, 벙커 안에서는 실내 환경맵 (같은 PMREM 규격이라 셰이더 재컴파일 없음)
     const wantEnv = drone.isActive || !roomEnvironment ? volcanicEnvironment : roomEnvironment;
     if (scene.environment !== wantEnv) scene.environment = wantEnv;
