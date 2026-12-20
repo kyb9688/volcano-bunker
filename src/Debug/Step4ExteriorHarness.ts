@@ -22,7 +22,6 @@ import type { DroneRig } from '../Rigs/Drone/DroneRig.ts';
 import type { ExteriorHudLayer } from '../Rigs/Drone/Fpv/ExteriorHudLayer.ts';
 import type { FpvEffectState } from '../Rigs/Drone/Fpv/FpvEffectState.ts';
 import type { ExteriorExpedition } from '../World/ExteriorExpedition.ts';
-import { isDebugMode } from './DebugMode.ts';
 
 export interface Step4HarnessDeps {
   readonly bus: GameEventBus;
@@ -56,7 +55,7 @@ export class Step4ExteriorHarness {
       color: '#F0F8FF', background: 'rgba(43,47,54,0.6)', font: '11px/1.4 Consolas, monospace', opacity: '0', transition: 'opacity 0.4s',
     } satisfies Partial<CSSStyleDeclaration>);
     document.body.append(this.toast);
-    if (isDebugMode()) window.addEventListener('keydown', (e) => this.onKey(e));
+    window.addEventListener('keydown', (e) => this.onKey(e));
     deps.bus.subscribe('SortieReturn', (e) => this.sortieLog.push(`${e.kind}:${e.phase}`));
     this.installApi();
   }

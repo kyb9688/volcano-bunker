@@ -22,7 +22,6 @@ import type { CarrySlotController } from '../Bunker/Carry/CarrySlotController.ts
 import type { RestorationViewHud } from '../Bunker/Restoration/RestorationViewHud.ts';
 import type { HumanBunkerRig } from '../Rigs/Human/HumanBunkerRig.ts';
 import type { Step5BunkerHarness } from './Step5BunkerHarness.ts';
-import { isDebugMode } from './DebugMode.ts';
 
 export interface Step7HarnessDeps {
   readonly bus: GameEventBus;
@@ -66,7 +65,7 @@ export class Step7RestorationHarness {
     deps.bus.subscribe('ExosuitDockCompleted', (e) => rec('ExosuitDockCompleted', `${e.mountedCount}`));
     deps.bus.subscribe('ExosuitIgnitionRequested', (e) => rec('ExosuitIgnitionRequested', `${e.mountedCount}`));
     deps.bus.subscribe('BunkerNotice', (e) => rec('BunkerNotice', e.text));
-    if (isDebugMode()) window.addEventListener('keydown', (e) => this.onKey(e));
+    window.addEventListener('keydown', (e) => this.onKey(e));
     this.installApi();
   }
 

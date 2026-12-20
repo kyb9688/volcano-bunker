@@ -19,8 +19,6 @@ export interface ExteriorWorld {
   readonly beacons: readonly THREE.Sprite[];
   /** 지금 유도등이 켜져 있는가 (1.2Hz 점멸). */
   beaconOn(timeSec: number): boolean;
-  /** 벙커 실내(카메라가 격납고 안)면 외부 화산재·불씨 파티클을 끄고, 밖이면 켠다. */
-  setAshIndoor(indoor: boolean): void;
   groundHeightAt(x: number, z: number): number;
   update(timeSec: number): void;
   dispose(world: RAPIER.World): void;
@@ -59,7 +57,6 @@ export function buildExteriorVolcanicWorld(options: ExteriorWorldOptions): Exter
   const colliders: RAPIER.Collider[] = [];
   const timed: Array<(t: number) => void> = [];
   const beacons: THREE.Sprite[] = [];
-  let ashParticles: THREE.Points | null = null;
   const fixed = (desc: RAPIER.ColliderDesc): RAPIER.Collider => {
     const c = world.createCollider(desc.setCollisionGroups(GROUPS_WORLD).setSolverGroups(GROUPS_WORLD));
     colliders.push(c);
@@ -104,8 +101,7 @@ export function buildExteriorVolcanicWorld(options: ExteriorWorldOptions): Exter
     root.add(buildBunkerAntenna(config, beacons));
     root.add(buildTransmissionPylon(config));
     root.add(buildStratovolcano(config.landmarks.calderaZ, timed));
-    ashParticles = buildAshAndEmbers(timed);
-    root.add(ashParticles);
+    root.add(buildAshAndEmbers(timed));
     // 경계 능선 너머 옛 고가도로 잔해 (1-B·1-C 양옆)
     const far = Math.max(...config.zones.map((z) => z.halfWidthMeters)) + 9;
     root.add(buildOverpassRuins([
@@ -123,11 +119,6 @@ export function buildExteriorVolcanicWorld(options: ExteriorWorldOptions): Exter
     colliders,
     beacons,
     beaconOn,
-    setAshIndoor: (indoor) => {
-      if (!ashParticles) return;
-      ashParticles.visible = !indoor;
-      (ashParticles.material as THREE.ShaderMaterial).uniforms.uIndoor.value = indoor ? 1 : 0;
-    },
     groundHeightAt: (x, z) => evaluateGroundHeight(config, x, z),
     update(timeSec: number): void {
       const on = beaconOn(timeSec);

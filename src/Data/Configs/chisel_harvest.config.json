@@ -70,11 +70,11 @@
     "shatterDustRingRadiusMeters": 0.52
   },
   "hammerSwing": {
-    "windupRaiseMeters": [-0.04, 0.14, 0.02],
+    "windupRaiseMeters": [0.06, 0.1, 0.08],
     "windupWristBackDeg": 45.0,
     "strikePitchDeg": -75.0,
     "strikeRollDeg": 25.0,
-    "strikeReachMeters": [-0.38, 0.40, -0.09],
+    "strikeReachMeters": [-0.22, 0.14, 0.05],
     "trailDurationSec": 0.08,
     "trailColor": "#FF8A2A",
     "trailColorBack": "#7FD8FF",

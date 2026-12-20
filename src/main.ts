@@ -186,13 +186,6 @@ async function boot(): Promise<void> {
   const viewmodelSun = new THREE.DirectionalLight(atmosphere.sunColor, 2.4);
   viewmodelSun.position.copy(sun.position).normalize();
   viewmodelScene.add(viewmodelSun);
-  // 뷰모델 전용 보조광: 화산 하늘색이 어두워도 곡괭이의 강철·크롬·주황 도색 대비가 죽지 않게 좌상단 쿨 필과 우상단 웜 림을 따로 준다
-  const viewmodelFill = new THREE.DirectionalLight('#CFE2F4', 1.25);
-  viewmodelFill.position.set(-0.55, 0.75, 0.55);
-  viewmodelScene.add(viewmodelFill);
-  const viewmodelRim = new THREE.DirectionalLight('#FFB27A', 0.95);
-  viewmodelRim.position.set(0.85, 0.4, -0.9);
-  viewmodelScene.add(viewmodelRim);
   // 수정사항 #2: 화산 하늘 PMREM 환경맵 (금속 해머가 검은 덩어리로 죽지 않게 반사·간접광 근원)
   const volcanicEnvironment = atmosphere.environment(renderer);
   let roomEnvironment: THREE.Texture | null = null;
@@ -690,7 +683,6 @@ async function boot(): Promise<void> {
   let elapsed = 0;
   let simElapsed = 0;
   let last = -1;
-  let lastZoneMode = '';
   renderer.setAnimationLoop((timestamp) => {
     const frameStart = performance.now();
     const frameMs = last < 0 ? FIXED_DT * 1000 : timestamp - last;
@@ -728,12 +720,10 @@ async function boot(): Promise<void> {
     finale?.update(dt);
     interaction?.update(dt);
     carry?.update(dt);
-    // 카메라(눈) 기준 실내 판정: 콘솔 줌 전환처럼 리그가 잠깐 비활성일 때도 실내 조명이 꺼지지 않고,
-    // 실내에서는 외부 화산재·불씨 파티클이 벽·천장을 뚫고 떠다니지 않는다
-    const insideBunker = hangar ? hangar.containsWorldPoint(camera.position) : false;
+    const activeRigPos = exosuit?.isActive ? exosuit.interpolatedPosition : human?.isActive ? human.interpolatedPosition : null;
+    const insideBunker = activeRigPos ? hangar?.containsWorldPoint(activeRigPos) ?? false : false;
     hangar?.update(dt, elapsed, insideBunker);
     consoleGuidance?.update(dt, elapsed, camera.position);
-    expedition?.world.setAshIndoor(insideBunker);
 
     // 시점 감독: 피날레 원테이크 → 단말기 포커스 → 복원대 포커스 → 콘솔 전환 → 활성 기체의 눈 앵커
     const override = finale?.cameraOverride.active
@@ -791,13 +781,7 @@ async function boot(): Promise<void> {
     }
     post.setFeedEnabled(layers.fpvFeedPass || !hangar);
     // 구역: 피날레 이후엔 에어락이 열려 안팎이 이어지므로 전체, 드론 조종 중엔 외부, 그 밖엔 격납고 실내
-    const zoneMode = finale?.isRunning || exosuit?.isActive ? 'all' : drone.isActive && !override?.active ? 'exterior' : 'interior';
-    zones?.set(zoneMode);
-    // 실내 스포트라이트 그림자는 정적이다: 구역이 바뀐 순간에만 한 번 그려 GPU·드로우콜을 아낀다 (외부는 아래 atmosphere.update가 매 프레임 갱신)
-    if (zones && zoneMode !== lastZoneMode) {
-      lastZoneMode = zoneMode;
-      if (zoneMode !== 'exterior') renderer.shadowMap.needsUpdate = true;
-    }
+    zones?.set(finale?.isRunning || exosuit?.isActive ? 'all' : drone.isActive && !override?.active ? 'exterior' : 'interior');
     // 콘솔 모니터(외부 해치 카메라): 가까이 있을 때만, 품질에 따라 0.5~1초마다 외부만 따로 그린다
     if (humanView && hangar && camera.position.distanceToSquared(hangar.console.root.getWorldPosition(consolePos)) < 14 * 14) {
       const interval = quality.tier === 'high' ? 0.5 : 1;

@@ -15,10 +15,8 @@ import * as THREE from 'three';
  *  - metal: 풍화된 산업 금속 (패널 이음새, 긁힘, 그을음, 녹 자국)
  *  - concrete: 풍화된 콘크리트 (얼룩, 골재 반점, 잔금)
  *  - rust: 녹슨 철 (산화 적갈 + 그을린 강철 얼룩)
- *  - panel: 클린 화이트 SF 연구소 벽·천장 패널 (이음새 홈, 모서리 볼트, 미세 도장 결)
- *  - floor: 밝은 세라믹·콘크리트 바닥 타일 (가는 줄눈, 미세 스커프·먼지 결)
  */
-export type PbrTextureKind = 'basalt' | 'soil' | 'metal' | 'concrete' | 'rust' | 'panel' | 'floor';
+export type PbrTextureKind = 'basalt' | 'soil' | 'metal' | 'concrete' | 'rust';
 
 export interface PbrTextureSet {
   readonly kind: PbrTextureKind;
@@ -72,7 +70,7 @@ export class ProceduralPbrTextureFactory {
 // ───────────── 생성 ─────────────
 
 function generate(kind: PbrTextureKind): PbrTextureSet {
-  const seedBase = { basalt: 11, soil: 23, metal: 37, concrete: 53, rust: 71, panel: 89, floor: 101 }[kind];
+  const seedBase = { basalt: 11, soil: 23, metal: 37, concrete: 53, rust: 71 }[kind];
   const rng = mulberry(seedBase * 7919);
   const height = new Float32Array(SIZE * SIZE);
   const albedo = new Uint8Array(SIZE * SIZE * 4);
@@ -95,15 +93,9 @@ function generate(kind: PbrTextureKind): PbrTextureSet {
     case 'concrete':
       paintConcrete(height, albedo, orm, noise, rng);
       break;
-    case 'panel':
-      paintPanel(height, albedo, orm, noise, rng);
-      break;
-    case 'floor':
-      paintFloor(height, albedo, orm, noise, rng);
-      break;
   }
 
-  const normalStrength = { basalt: 5.5, soil: 4.0, metal: 2.2, concrete: 3.0, rust: 3.2, panel: 2.8, floor: 2.6 }[kind];
+  const normalStrength = { basalt: 5.5, soil: 4.0, metal: 2.2, concrete: 3.0, rust: 3.2 }[kind];
   const normal = sobelNormal(height, normalStrength);
   const map = toTexture(albedo, true, `${kind}_albedo`);
   const normalMap = toTexture(normal, false, `${kind}_normal`);
@@ -294,106 +286,6 @@ function paintConcrete(h: Float32Array, albedo: Uint8Array, orm: Uint8Array, n: 
 }
 
 // ───────────── 도우미 ─────────────
-
-/** 클린 화이트 SF 연구소 벽·천장 패널: 2×2 패널 모듈, 이음새 홈 + 모서리 볼트 + 미세 도장 결. */
-function paintPanel(h: Float32Array, albedo: Uint8Array, orm: Uint8Array, n: PeriodicNoise, rng: () => number): void {
-  const cell = SIZE / 2;
-  const seamW = 3;
-  const boltDome = new Float32Array(SIZE * SIZE);
-  const boltRing = new Float32Array(SIZE * SIZE);
-  for (let py = 0; py < 2; py++) {
-    for (let px = 0; px < 2; px++) {
-      for (const ox of [22, cell - 22]) {
-        for (const oy of [22, cell - 22]) {
-          const cx = px * cell + ox;
-          const cy = py * cell + oy;
-          stampWrapped(cx, cy, 8, (x, y, d) => {
-            const i = y * SIZE + x;
-            if (d < 3.4) boltDome[i] = Math.max(boltDome[i], Math.sqrt(Math.max(0, 1 - (d / 3.4) * (d / 3.4))));
-            else boltRing[i] = Math.max(boltRing[i], 1 - (d - 3.4) / 4.6);
-          });
-        }
-      }
-    }
-  }
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      const i = y * SIZE + x;
-      const u = x / SIZE;
-      const v = y / SIZE;
-      const sx = Math.min(x % cell, cell - (x % cell));
-      const sy = Math.min(y % cell, cell - (y % cell));
-      const seamDist = Math.min(sx, sy);
-      const seam = seamDist < seamW ? 1 - seamDist / seamW : 0;
-      const bevel = seamDist >= seamW && seamDist < seamW + 5 ? 1 - (seamDist - seamW) / 5 : 0;
-      const blotch = n.fbm(u, v, 4, 4, 0.5);
-      const fine = n.fbm(u, v, 64, 2, 0.5);
-      const streak = clamp01((n.fbm(u * 1.0, v * 0.25, 16, 2, 0.5) - 0.52) * 2.4);
-      const dome = boltDome[i];
-      const ring = boltRing[i];
-      h[i] = blotch * 0.1 + fine * 0.05 + dome * 0.5 - seam * 0.85 + bevel * 0.06 - streak * 0.02;
-      // 밝은 화이트-그레이 패널 바탕 (선형 0.80~0.90 → 재질 색을 곱해도 밝게)
-      const shade = 0.9 + blotch * 0.1 + fine * 0.03 - streak * 0.05;
-      let c: Rgb = [0.84 * shade, 0.87 * shade, 0.9 * shade];
-      c = mul(c, 1 - seam * 0.68);
-      c = mul(c, 1 - bevel * 0.1);
-      c = mul(c, 1 - ring * 0.42);
-      c = mix(c, [0.96, 0.97, 0.98], dome * 0.85);
-      writeRgb(albedo, i, c);
-      const ao = clamp01(1 - seam * 0.5 - ring * 0.35 + bevel * 0.05);
-      const rough = clamp01(0.5 + (blotch - 0.5) * 0.16 + fine * 0.08 + seam * 0.28 - dome * 0.2 + streak * 0.08);
-      const metal = clamp01(0.14 + seam * 0.42 + dome * 0.62 + ring * 0.12);
-      writeOrm(orm, i, ao, rough, metal);
-    }
-  }
-  void rng;
-}
-
-/** 밝은 세라믹·콘크리트 바닥 타일: 2×2 타일, 가는 줄눈 + 미세 스커프·먼지 얼룩 + 살짝 광나는 표면. */
-function paintFloor(h: Float32Array, albedo: Uint8Array, orm: Uint8Array, n: PeriodicNoise, rng: () => number): void {
-  const cell = SIZE / 2;
-  const scuff = new Float32Array(SIZE * SIZE);
-  for (let i = 0; i < 170; i++) {
-    let x = rng() * SIZE;
-    let y = rng() * SIZE;
-    const a = rng() * Math.PI * 2;
-    const len = 4 + rng() * 26;
-    const strength = 0.25 + rng() * 0.55;
-    const curve = (rng() - 0.5) * 0.12;
-    for (let s = 0; s < len; s++) {
-      const px = ((Math.round(x) % SIZE) + SIZE) % SIZE;
-      const py = ((Math.round(y) % SIZE) + SIZE) % SIZE;
-      scuff[py * SIZE + px] = Math.max(scuff[py * SIZE + px], strength * Math.sin((s / len) * Math.PI));
-      x += Math.cos(a + curve * s);
-      y += Math.sin(a + curve * s);
-    }
-  }
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      const i = y * SIZE + x;
-      const u = x / SIZE;
-      const v = y / SIZE;
-      const sx = Math.min(x % cell, cell - (x % cell));
-      const sy = Math.min(y % cell, cell - (y % cell));
-      const seamDist = Math.min(sx, sy);
-      const seam = seamDist < 2 ? 1 - seamDist / 2 : 0;
-      const blotch = n.fbm(u, v, 4, 5, 0.52);
-      const fine = n.fbm(u, v, 64, 2, 0.5);
-      const grime = clamp01((n.fbm(u + 0.4, v + 0.2, 8, 3, 0.5) - 0.55) * 2.2);
-      const sc = scuff[i];
-      h[i] = blotch * 0.1 + fine * 0.04 - seam * 0.9 - sc * 0.04;
-      const shade = 0.89 + blotch * 0.12 + fine * 0.03;
-      let c: Rgb = [0.79 * shade, 0.81 * shade, 0.84 * shade];
-      c = mul(c, 1 - grime * 0.12 - sc * 0.1 + 0.05);
-      c = mul(c, 1 - seam * 0.58);
-      writeRgb(albedo, i, c);
-      const ao = clamp01(1 - seam * 0.42);
-      const rough = clamp01(0.36 + (blotch - 0.5) * 0.18 + fine * 0.08 + grime * 0.2 + sc * 0.3 + seam * 0.35);
-      const metal = clamp01(0.05 + seam * 0.22);
-      writeOrm(orm, i, ao, rough, metal);
-    }
-  }
-}
 
 type Rgb = [number, number, number];
 

@@ -93,7 +93,7 @@ export class ThermalExtractorStation extends BaseProcessingStation {
     this.piston.position.set(0, PLATE_REST_Y, 0);
     f.group.add(this.piston);
     f.box([0.86, 0.08, 0.7], [0, 0, 0], m.steel, this.piston, 'PressPlate');
-    f.mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.1, 24), new THREE.MeshStandardMaterial({ color: '#C9CED4', metalness: 0.95, roughness: 0.15 }), [0, 0.55, 0], this.piston, 'PressRod');
+    f.mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.1, 14), new THREE.MeshStandardMaterial({ color: '#C9CED4', metalness: 0.95, roughness: 0.15 }), [0, 0.55, 0], this.piston, 'PressRod');
     // 챔버 속 원석 (흑요석·마그마 결정): 배치가 돌 때 보이고 프레스에 눌려 납작해진다
     this.ores = new THREE.Group();
     this.ores.position.set(0, 0.52, 0);

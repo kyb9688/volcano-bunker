@@ -72,7 +72,7 @@ export class StationFrame {
   }
 
   /** 두 로컬 점을 잇는 원기둥 (배관·레일). */
-  pipe(from: readonly [number, number, number], to: readonly [number, number, number], radius: number, material: THREE.Material, parent: THREE.Object3D = this.group, radial = 24): THREE.Mesh {
+  pipe(from: readonly [number, number, number], to: readonly [number, number, number], radius: number, material: THREE.Material, parent: THREE.Object3D = this.group, radial = 10): THREE.Mesh {
     const a = new THREE.Vector3(...from);
     const b = new THREE.Vector3(...to);
     const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), radial), material);

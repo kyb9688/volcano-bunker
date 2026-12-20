@@ -95,13 +95,13 @@ export class ChemicalRefinerStation extends BaseProcessingStation {
     this.nozzle = new THREE.Group();
     this.nozzle.position.set(-0.62, 0.78, 0.33);
     f.group.add(this.nozzle);
-    const nozzleBody = f.mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.12, 24), m.steel, [0, 0, 0], this.nozzle, 'RefinerSlotNozzle');
+    const nozzleBody = f.mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.12, 6), m.steel, [0, 0, 0], this.nozzle, 'RefinerSlotNozzle');
     nozzleBody.rotation.x = Math.PI / 2;
     const handle = f.box([0.34, 0.05, 0.05], [0, 0, 0.08], new THREE.MeshStandardMaterial({ color: '#B3261E', roughness: 0.45, metalness: 0.2 }), this.nozzle, 'RefinerSlotHandle');
     this.dustCartridge = new THREE.Group();
     this.dustCartridge.position.set(0, 0, 0.17);
     this.nozzle.add(this.dustCartridge);
-    const dustShell = f.mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.16, 24), new THREE.MeshStandardMaterial({ color: '#C9B23A', roughness: 0.9 }), [0, 0, 0], this.dustCartridge);
+    const dustShell = f.mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.16, 12), new THREE.MeshStandardMaterial({ color: '#C9B23A', roughness: 0.9 }), [0, 0, 0], this.dustCartridge);
     dustShell.rotation.x = Math.PI / 2;
     const slotCollider = f.collider([0.5, 0.64, 0.66], [-0.62, 0.75, 0.12]);
     // 우측 냉각 카트리지 배출 랙 (기둥 + 선반 + 보관 카트리지)

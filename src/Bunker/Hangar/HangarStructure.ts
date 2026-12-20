@@ -9,13 +9,8 @@ import type { IInteractable } from '../../Core/Contracts/IInteractable.ts';
 import type { InteractionContext } from '../../Core/Contracts/HarvestTypes.ts';
 import type { GameEventBus } from '../../Core/Events/EventBus.ts';
 import { evaluateDampingAlpha } from '../../Core/Formulas/Damping.ts';
-import { PALETTE, applyScaledBoxUv, box, fixedBox, floorFrame, floorLine, signPanel, strut } from './HangarKit.ts';
+import { PALETTE, box, fixedBox, floorFrame, floorLine, signPanel, strut } from './HangarKit.ts';
 import type { HangarBuildContext } from './HangarKit.ts';
-
-/** 실내 조명 위계: 천장 키 스포트라이트·콘솔 시안·공방 앰버 (candela, decay 2). */
-const KEY_SPOT_INTENSITY = 150;
-const CONSOLE_LIGHT_INTENSITY = 2.4;
-const WORKSHOP_GLOW_INTENSITY = 4.5;
 
 export interface AirlockController {
   readonly openAmount: number;
@@ -31,10 +26,6 @@ export interface AirlockController {
 export interface HangarStructure {
   readonly hatch: HangarHatchAnimator;
   readonly workLights: readonly THREE.PointLight[];
-  /** 천장 중심을 내려쬐는 그림자 있는 키 스포트라이트 (실내 조명 위계의 주역). */
-  readonly keySpots: readonly THREE.SpotLight[];
-  /** 콘솔(시안)·공방(앰버) 포인트 라이트 — 핵심 인터랙션 장치로 시선을 모은다. */
-  readonly accentLights: readonly THREE.PointLight[];
   readonly airlock: IInteractable;
   readonly airlockController: AirlockController;
   /** 캣워크·계단 난간 콜라이더 (물리로는 막히지만 화면에서는 기둥·봉 사이로 뚫려 보인다: 시야 검증에서 제외). */
@@ -136,14 +127,9 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
   const hs = L.droneHatch.sizeMeters;
   if (ctx.visuals) {
     const floorPiece = (x0: number, x1: number, z0: number, z1: number) => {
-      const cx = (x0 + x1) / 2;
-      const cz = (z0 + z1) / 2;
-      const geo = new THREE.BoxGeometry(x1 - x0, 0.2, z1 - z0);
-      applyScaledBoxUv(geo, m.floor, [cx, -0.1, cz]);
-      const mesh = new THREE.Mesh(geo, m.floor);
-      mesh.position.set(cx, -0.1, cz);
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 0.2, z1 - z0), m.structure);
+      mesh.position.set((x0 + x1) / 2, -0.1, (z0 + z1) / 2);
       mesh.name = 'HangarFloor';
-      mesh.receiveShadow = true;
       ctx.root.add(mesh);
     };
     floorPiece(-halfW, hx - hs / 2, -halfL, halfL);
@@ -151,7 +137,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     floorPiece(hx - hs / 2, hx + hs / 2, -halfL, hz - hs / 2);
     floorPiece(hx - hs / 2, hx + hs / 2, hz + hs / 2, halfL);
     // 바닥 세라믹 패널 이음선 (가로/세로 높이 분리 + 해치 구멍 회피로 Z-파이팅 0건)
-    const seam = new THREE.MeshStandardMaterial({ color: '#B7C0C9', roughness: 0.62, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -1 });
+    const seam = new THREE.MeshStandardMaterial({ color: '#9AA4AE', roughness: 0.55, metalness: 0.1, polygonOffset: true, polygonOffsetFactor: -1 });
     for (let x = -halfW + 3; x < halfW; x += 3) {
       if (Math.abs(x - hx) <= hs / 2 + 0.45) {
         const frontLen = (hz - hs / 2 - 0.45) - (-halfL);
@@ -235,47 +221,13 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     }
   }
   const workLights: THREE.PointLight[] = [];
-  const keySpots: THREE.SpotLight[] = [];
-  const accentLights: THREE.PointLight[] = [];
   if (ctx.visuals) {
-    // 천장 작업등 4개 (넓은 기본 채움광 — decay 2로 바닥 쪽에 부드러운 풀 생성)
     for (const [x, z] of [[-6.5, -8], [6.5, -8], [-6.5, 7], [6.5, 7]] as const) {
-      const light = new THREE.PointLight(PALETTE.coldWhite, cfg.lighting.workLightIntensity, 34, 2);
+      const light = new THREE.PointLight(PALETTE.coldWhite, cfg.lighting.workLightIntensity, 30, 1.6);
       light.position.set(x, H - 2.2, z);
       light.name = 'HangarWorkLight';
       ctx.root.add(light);
       workLights.push(light);
-    }
-    // 키 스포트라이트 2개: 중앙 통로·엑소슈트 도크·콘솔 방향에 밝은 빛 웅덩이와 진짜 그림자를 만든다
-    for (const [px, pz, tx, tz] of [[0.0, -6.0, 0.0, -5.0], [0.0, 4.5, 0.0, 3.2]] as const) {
-      const spot = new THREE.SpotLight('#E4F1FF', KEY_SPOT_INTENSITY, 30, 0.58, 0.85, 2);
-      spot.position.set(px, H - 0.75, pz);
-      spot.target.position.set(tx, 0, tz);
-      spot.name = 'HangarKeySpot';
-      spot.userData.baseIntensity = KEY_SPOT_INTENSITY;
-      spot.castShadow = true;
-      spot.shadow.mapSize.set(1024, 1024);
-      spot.shadow.camera.near = 2;
-      spot.shadow.camera.far = 26;
-      spot.shadow.bias = -0.0004;
-      spot.shadow.normalBias = 0.03;
-      ctx.root.add(spot, spot.target);
-      keySpots.push(spot);
-    }
-    // 핵심 인터랙션 장치 포인트 라이트: 드론 출격 콘솔(시안) + 우측 가공 공방(앰버)
-    const consoleLight = new THREE.PointLight(PALETTE.cyan, CONSOLE_LIGHT_INTENSITY, 6, 2);
-    consoleLight.position.set(L.console.position[0], 1.9, L.console.position[2] + 0.9);
-    consoleLight.name = 'ConsoleCyanLight';
-    consoleLight.userData.baseIntensity = CONSOLE_LIGHT_INTENSITY;
-    ctx.root.add(consoleLight);
-    accentLights.push(consoleLight);
-    for (const z of L.workshopRight.pedestalZ) {
-      const glow = new THREE.PointLight('#FF8A3D', WORKSHOP_GLOW_INTENSITY, 7, 2);
-      glow.position.set(halfW - 2.4, 2.5, z);
-      glow.name = 'WorkshopAmberLight';
-      glow.userData.baseIntensity = WORKSHOP_GLOW_INTENSITY;
-      ctx.root.add(glow);
-      accentLights.push(glow);
     }
   }
 
@@ -381,12 +333,12 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     hook.position.set(0, -4.2, 0);
     trolley.add(hook);
     box(ctx, [0.7, 0.9, 0.45], [0, 0, 0], { material: m.hazard, collider: 'none', parent: hook });
-    const hookMesh = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.07, 12, 32, Math.PI * 1.4), m.steel);
+    const hookMesh = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.07, 8, 16, Math.PI * 1.4), m.steel);
     hookMesh.position.set(0, -0.75, 0);
     hookMesh.rotation.z = Math.PI * 0.8;
     hook.add(hookMesh);
     cables = [-0.2, 0.2].map((x) => {
-      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 12), m.darkSteel);
+      const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 6), m.darkSteel);
       cable.position.set(x, 0, 0);
       trolley!.add(cable);
       return cable;
@@ -451,7 +403,7 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
     box(ctx, [0.36, 0.3, ad.widthMeters + 0.6], [-halfW + 0.18, catY + ad.heightMeters + 0.15, ad.z], { material: m.hazard, collider: 'none' });
     for (const side of [-1, 1]) box(ctx, [0.36, ad.heightMeters, 0.3], [-halfW + 0.18, catY + ad.heightMeters / 2, ad.z + side * (ad.widthMeters / 2 + 0.15)], { material: m.hazard, collider: 'none' });
     // 원형 압력 바퀴 + 잠금 LED 띠 (문짝과 함께 위로 올라간다)
-    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 12, 32), m.darkSteel);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 24), m.darkSteel);
     wheel.position.set(0.21, 0, 0);
     wheel.rotation.y = Math.PI / 2;
     airlockDoorGroup.add(wheel);
@@ -628,8 +580,6 @@ export function buildHangarStructure(ctx: HangarBuildContext, bus: GameEventBus)
   return {
     hatch,
     workLights,
-    keySpots,
-    accentLights,
     airlock,
     airlockController,
     railings,

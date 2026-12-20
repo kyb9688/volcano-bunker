@@ -60,8 +60,8 @@ export interface ViewmodelState {
   readonly steamJets: { readonly left: number; readonly right: number };
 }
 
-/** 대기: 화면 우하단에서 기계 전완이 비스듬히 올라와 곡괭이 헤드가 우측 하단 1/3 지점에 놓인다. 화면 중앙 시야는 가리지 않는다. 왼팔은 x·yaw·roll 대칭. */
-const IDLE_POSE: ArmPose = { px: 0.68, py: -0.48, pz: -0.66, yaw: 0.58, pitch: 0.6, roll: -0.42, wrist: -0.3 };
+/** 대기: 화면 우측 하단에서 전완이 비스듬히 올라와 해머 헤드가 3/4 측면으로 보인다. 왼팔은 x·yaw·roll 대칭. */
+const IDLE_POSE: ArmPose = { px: 0.46, py: -0.3, pz: -0.55, yaw: 1.0, pitch: 0.6, roll: -0.6, wrist: -0.45 };
 /** 4단계 스윙 swingPitch의 기준 = 대기 자세 어깨 pitch (rad). */
 const HAMMER_REST_PITCH = (): number => IDLE_POSE.pitch;
 /** 히트스톱 뒤 뽑기 구간 앞부분: 바닥에 박힌 채 버티는 비율. */
@@ -568,23 +568,23 @@ export class DroneViewmodel {
     const L = FOREARM_LENGTH;
 
     // ── 팔꿈치 유압 블록 (화면 가장자리에서 들어온다) ──
-    const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.11, 16), m.steelDark);
+    const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.11, 12), m.steelDark);
     elbow.rotation.z = Math.PI / 2;
     elbow.position.set(0, 0, 0.04);
-    const elbowCap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.122, 16), m.yellow);
+    const elbowCap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.122, 12), m.yellow);
     elbowCap.rotation.z = Math.PI / 2;
     elbowCap.position.copy(elbow.position);
     shoulder.add(elbow, elbowCap);
 
-    // ── 전완 = 굵은 기계 팔뚝(16각 매끈) + 브러시드 장갑판 + 주황 경고 띠 ──
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, L * 0.82, 16), m.gunmetal);
+    // ── 전완 = 굵은 팔각 기계 팔뚝 + 장갑판 + 경고 띠 ──
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, L * 0.82, 8), m.gunmetal);
     forearm.rotation.x = Math.PI / 2;
     forearm.position.set(0, 0, -L * 0.41);
     shoulder.add(forearm);
     const armor = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.02, L * 0.5), m.armor);
     armor.position.set(0, 0.05, -L * 0.36);
     shoulder.add(armor);
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.059, 0.059, 0.026, 16), m.yellow);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.059, 0.059, 0.026, 8), m.yellow);
     band.rotation.x = Math.PI / 2;
     band.position.set(0, 0, -L * 0.12);
     shoulder.add(band);
@@ -609,19 +609,19 @@ export class DroneViewmodel {
     wrist.name = 'Wrist';
     wrist.position.set(0, 0, -L);
     shoulder.add(wrist);
-    const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.1, 16), m.steelDark);
+    const knuckle = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.1, 12), m.steelDark);
     knuckle.rotation.z = Math.PI / 2;
     wrist.add(knuckle);
 
     const pistonGroup = new THREE.Group();
     pistonGroup.name = 'HydraulicPiston';
     wrist.add(pistonGroup);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.07, 16), m.chrome);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.036, 0.07, 10), m.chrome);
     neck.rotation.x = Math.PI / 2;
     neck.position.set(0, 0, -0.04);
     pistonGroup.add(neck);
     // 해머 목 주황 공압 칼라 + 양옆 배기 노즐 (타격 직후 하얀 고압 증기가 좌우로 뿜어진다)
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.034, 16), m.collar);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.034, 12), m.collar);
     collar.name = 'PneumaticCollar';
     collar.rotation.x = Math.PI / 2;
     collar.position.set(0, 0, -0.05);
@@ -644,11 +644,6 @@ export class DroneViewmodel {
     const socketAccent = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.032, 0.078), m.collar);
     socketAccent.position.set(0, 0, 0.004);
     head.add(socketAccent);
-    // 관통 크롬 보강 볼트 (소켓 좌우로 돌출되어 강철 대비를 만든다)
-    const socketBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.084, 12), m.chrome);
-    socketBolt.rotation.z = Math.PI / 2;
-    socketBolt.position.set(0, 0, 0.006);
-    head.add(socketBolt);
 
     // ── ① 앞쪽 곡괭이 뾰족날 (-Y 방향, 손잡이(+Z) 쪽으로 완만하게 굽으며 날카롭게 좁아지는 경화강 피크) ──
     const pickUpper = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.095, 0.044), m.headSteel);
@@ -657,20 +652,17 @@ export class DroneViewmodel {
     const pickMid = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.095, 0.032), m.headSteel);
     pickMid.position.set(0, -0.172, 0.032);
     pickMid.rotation.x = -0.32;
-    const pickTip = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.115, 6), m.faceSteel);
+    const pickTip = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.105, 4), m.faceSteel);
     pickTip.name = 'PickSpikeTip';
     pickTip.rotation.z = Math.PI; // -Y로 뾰족하게
     pickTip.rotation.y = Math.PI / 4;
     pickTip.rotation.x = -0.44;
     pickTip.position.set(0, -0.252, 0.068);
-    // 뾰족날 등줄기 크롬 보강 리브 + 날 끝 하이라이트 (곡괭이 특유의 날선 실루엣 강조)
-    const pickSpine = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.15, 0.018), m.chrome);
-    pickSpine.position.set(0, -0.132, 0.002);
+    // 뾰족날 등줄기 보강 리브 (곡괭이 특유의 날선 실루엣 강조)
+    const pickSpine = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.14, 0.016), m.chrome);
+    pickSpine.position.set(0, -0.135, 0.004);
     pickSpine.rotation.x = -0.24;
-    const adzeSpine = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.115, 0.015), m.chrome);
-    adzeSpine.position.set(0, 0.118, 0.004);
-    adzeSpine.rotation.x = 0.26;
-    head.add(pickUpper, pickMid, pickTip, pickSpine, adzeSpine);
+    head.add(pickUpper, pickMid, pickTip, pickSpine);
 
     // ── ② 뒤쪽 납작 정날/균형 날 (+Y 방향, 손잡이(+Z) 쪽으로 완만하게 굽은 양날 실루엣) ──
     const adzeBase = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.075, 0.036), m.headSteel);
@@ -817,39 +809,21 @@ function lerpPose(out: ArmPose, a: Readonly<ArmPose>, b: Readonly<ArmPose>, t: n
 function createMaterials(trailColor: string, trailColorBack: string) {
   const cyan = VolcanicPaletteTokens.RestorationCyan.hex.min;
   const heat = VolcanicPaletteTokens.HeatDangerOrange.hex.min;
-  // 풍화 금속 PBR 텍스처 (패널 이음새·긁힘·그을음). DataTexture라 검증 환경(Node)에서도 만들 수 있다.
-  // roughMul·metalMul로 재질별 러프니스·금속성 배율을 조절해 무광 바디 ↔ 경화강 날 ↔ 크롬의 대비를 만든다.
-  const metal = (o: THREE.MeshStandardMaterialParameters, normal: number, roughMul = 1, metalMul = 1) => {
-    const mat = ProceduralPbrTextureFactory.apply(new THREE.MeshStandardMaterial(o), 'metal', normal);
-    mat.roughness = roughMul;
-    mat.metalness = metalMul;
-    return mat;
-  };
-  // 알베도는 단색으로 두고 노멀 디테일만 얹는 금속 (경화강 날·크롬처럼 밝고 깨끗한 표면용)
-  const metalNormals = (o: THREE.MeshStandardMaterialParameters, normal: number) => {
-    const mat = new THREE.MeshStandardMaterial(o);
-    mat.normalMap = ProceduralPbrTextureFactory.get('metal').normalMap;
-    mat.normalScale.set(normal, normal);
-    return mat;
-  };
+  // 풍화 금속 PBR 텍스처 (긁힘·그을음·녹). DataTexture라 검증 환경(Node)에서도 만들 수 있다
+  const metal = (o: THREE.MeshStandardMaterialParameters, normal: number) =>
+    ProceduralPbrTextureFactory.apply(new THREE.MeshStandardMaterial(o), 'metal', normal);
   return {
-    // 무광 다크 메탈 바디 (짙은 건메탈 + 미세 긁힘 결, 높은 러프니스)
-    gunmetal: metal({ color: '#7C8894', flatShading: false, envMapIntensity: 0.85, name: 'VM_Gunmetal' }, 0.6, 1.55, 0.8),
-    // 브러시드 티타늄 장갑판 (바디보다 밝고 매끄럽게 반사)
-    armor: metalNormals({ color: '#AEB9C5', metalness: 0.88, roughness: 0.36, envMapIntensity: 1.05, name: 'VM_Armor' }, 0.45),
-    // 스틸 다크 (소켓·관절·노즐 — 바디보다 한 톤 밝아 디테일이 읽힌다)
-    steelDark: metal({ color: '#909CA8', flatShading: false, name: 'VM_SteelDark' }, 0.55, 1.15, 0.95),
-    // 경화강 블루스틸 피크 몸체 (푸른 강철 광택, 바디보다 매끄럽고 금속감 높음)
-    headSteel: metal({ color: '#9FB4C9', envMapIntensity: 1.1, name: 'VM_HeadSteel' }, 0.75, 0.72, 1.0),
-    // 폴리싱 경화강 피크날·정날 (밝은 은백 강철, 낮은 러프니스)
-    faceSteel: metalNormals({ color: '#E4ECF4', metalness: 0.96, roughness: 0.17, envMapIntensity: 1.25, name: 'VM_FaceSteel' }, 0.7),
-    // 크롬 리브·유압 로드 (거의 거울 반사)
-    chrome: metalNormals({ color: '#F4F8FC', metalness: 1.0, roughness: 0.06, envMapIntensity: 1.3, name: 'VM_Chrome' }, 0.35),
-    ventDark: new THREE.MeshStandardMaterial({ color: '#1B2026', metalness: 0.2, roughness: 0.86, name: 'VM_VentDark' }),
-    rubber: new THREE.MeshStandardMaterial({ color: '#242A31', metalness: 0.05, roughness: 0.82, name: 'VM_Rubber' }),
-    // 주황 위험 도색 (금속 위 산업용 도료 — 은은한 광택)
-    collar: metalNormals({ color: '#F26430', metalness: 0.2, roughness: 0.4, name: 'VM_PneumaticCollar' }, 0.25),
-    yellow: metalNormals({ color: '#F26430', metalness: 0.18, roughness: 0.44, name: 'VM_IndustrialYellow' }, 0.25),
+    // 클린 화이트 SF 연구소 해머 팔레트 (화이트 세라믹 + 다크 티타늄 + 세이프티 오렌지 + 시안 LED)
+    gunmetal: metal({ color: '#D7E0E8', metalness: 0.25, roughness: 0.42, flatShading: true, name: 'VM_Gunmetal' }, 0.35),
+    armor: new THREE.MeshStandardMaterial({ color: '#F1F5F9', metalness: 0.12, roughness: 0.34, flatShading: true, name: 'VM_Armor' }),
+    steelDark: metal({ color: '#5D6875', metalness: 0.65, roughness: 0.45, flatShading: true, name: 'VM_SteelDark' }, 0.45),
+    headSteel: metal({ color: '#46505C', metalness: 0.78, roughness: 0.38, flatShading: true, name: 'VM_HeadSteel' }, 0.65),
+    faceSteel: metal({ color: '#C6D1DC', metalness: 0.82, roughness: 0.32, flatShading: true, name: 'VM_FaceSteel' }, 0.8),
+    chrome: new THREE.MeshStandardMaterial({ color: '#E8EEF4', metalness: 0.95, roughness: 0.12, name: 'VM_Chrome' }),
+    ventDark: new THREE.MeshStandardMaterial({ color: '#1E242B', metalness: 0.25, roughness: 0.82, name: 'VM_VentDark' }),
+    rubber: new THREE.MeshStandardMaterial({ color: '#2F3742', metalness: 0.05, roughness: 0.8, name: 'VM_Rubber' }),
+    collar: new THREE.MeshStandardMaterial({ color: '#F26430', metalness: 0.22, roughness: 0.38, flatShading: true, name: 'VM_PneumaticCollar' }),
+    yellow: new THREE.MeshStandardMaterial({ color: '#F26430', metalness: 0.18, roughness: 0.4, flatShading: true, name: 'VM_IndustrialYellow' }),
     led: new THREE.MeshStandardMaterial({
       color: cyan,
       emissive: cyan,

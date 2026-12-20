@@ -82,12 +82,12 @@ function thermalCell(): ProductMesh {
   const cap = sharedMaterial('cellCap', () => new THREE.MeshStandardMaterial({ color: '#2A2E34', metalness: 0.7, roughness: 0.45 }));
   const r = d / 2;
   // 눕힌 실린더 (x축 방향): 양끝 캡 + 몸체 + 가운데 청록 코어 띠
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w * 0.82, 24), steel);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w * 0.82, 14), steel);
   body.rotation.z = Math.PI / 2;
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.04, r * 1.04, w * 0.3, 24), core);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.04, r * 1.04, w * 0.3, 14), core);
   band.rotation.z = Math.PI / 2;
   for (const side of [-1, 1]) {
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r * 0.8, w * 0.09, 24), cap);
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r * 0.8, w * 0.09, 12), cap);
     c.rotation.z = Math.PI / 2;
     c.position.x = side * w * 0.455;
     group.add(c);
@@ -105,7 +105,7 @@ function coolantCartridge(): ProductMesh {
   const stripe = sharedMaterial('cartStripe', () => new THREE.MeshStandardMaterial({ color: VolcanicPaletteTokens.SafetyStripeYellow.hex.min, roughness: 0.5, metalness: 0.1 }));
   const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), shell);
   const window = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, h * 0.62, d * 1.02), liquid);
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.28, w * 0.34, h * 0.12, 24), stripe);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.28, w * 0.34, h * 0.12, 10), stripe);
   top.position.y = h * 0.56;
   group.add(body, window, top);
   return { object: group, setHeat: () => undefined };

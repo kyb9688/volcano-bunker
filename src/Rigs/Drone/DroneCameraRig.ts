@@ -245,7 +245,7 @@ export class DroneCameraRig {
     this.liftPitch = 0;
     this.punchPitch = Math.abs(j.pitchRad) > Math.abs(this.punchPitch) ? j.pitchRad : this.punchPitch;
     this.punchRoll = j.rollRad;
-    // 뒤로 밀림은 juice()의 applyImpactPunch(back, …)가 이미 넣었다 (고정 0.01로 덮어쓰지 않는다 — 막타 ×1.5 배율 유지)
+    this.punchBack = Math.max(this.punchBack, 0.01);
     if (j.shakeSec > 0) {
       this.shakeRemaining = j.shakeSec;
       this.shakeDuration = j.shakeSec;

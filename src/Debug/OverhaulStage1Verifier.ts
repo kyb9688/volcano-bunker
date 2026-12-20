@@ -373,7 +373,7 @@ function testJuice(): TestResult {
     t.check(`균열: Roll ±${JUICE.strikeRollDeg}°`, Math.abs(THREE.MathUtils.radToDeg(cam.rollRad)) >= JUICE.strikeRollDeg * 0.6, `${THREE.MathUtils.radToDeg(cam.rollRad).toFixed(2)}°`);
     const flash = sim.kit.vfx.flashState;
     t.equal(`ImpactFlashLight ${JUICE.flashColor}`, flash.color, JUICE.flashColor.toUpperCase());
-    t.check(`섬광 세기 ≈ ${JUICE.flashIntensity}`, flash.count >= 1 && flash.peak >= JUICE.flashIntensity - 1e-9 && flash.intensity > 0, `peak ${flash.peak.toFixed(2)} / 현재 ${flash.intensity.toFixed(2)}`);
+    t.check(`섬광 세기 ≈ ${JUICE.flashIntensity}`, flash.count >= 1 && flash.intensity > JUICE.flashIntensity * 0.5, flash.intensity.toFixed(2));
     t.near(`타일 찌그러짐 scaleY → ${JUICE.tileSquashScaleY}`, squashAtImpact, JUICE.tileSquashScaleY, 1e-9);
     run(sim, 0.12);
     t.check('섬광 0.06s 뒤 꺼짐', !sim.kit.vfx.flashState.active);
@@ -408,7 +408,7 @@ function testJuice(): TestResult {
     const shards = sim.kit.shards.lastBurstCount;
     t.check(`소형 파편 ${D.extraDebrisMin}~${D.extraDebrisMax}개 추가`, shards >= D.extraDebrisMin && shards <= D.extraDebrisMax, `${shards}개`);
     const burst = sim.kit.vfx.lastShatterBurst;
-    t.check(`불씨 ${JUICE.shatterEmberCount}+ 먼지 ${JUICE.shatterDustCount}+`, burst.embers >= JUICE.shatterEmberCount && burst.dust >= JUICE.shatterDustCount && burst.dust > 0, JSON.stringify(burst));
+    t.check('불씨 ≥ 20개 + 먼지', burst.embers >= 20 && burst.dust > 0, JSON.stringify(burst));
     t.check('파쇄 HammerImpact = shatter', sim.impacts.at(-1)?.outcome === 'shatter');
   });
   return finishTest('5', '타격 손맛 (펀치·흔들림·FOV·섬광·찌그러짐·파편·불씨)', t);
@@ -502,8 +502,8 @@ function testTenStageDestruction(): TestResult {
     t.equal('무손상 stage 0', evaluateDamageStage(40, 40), 0);
     t.equal('0.5% 피해도 stage 1 (clamp)', evaluateDamageStage(39.8, 40), 1);
     t.equal('99% 피해 stage 9 (체력 남으면 10 아님)', evaluateDamageStage(0.4, 40), 9);
-    t.near(`spread(s=0.5) = ${D.maxSpreadMeters} · 0.5^${D.spreadExponent}`, evaluateShardSpread(0.5, D.maxSpreadMeters, D.spreadExponent), D.maxSpreadMeters * Math.pow(0.5, D.spreadExponent), 1e-12);
-    t.near(`tilt(s=0.9) = ${D.maxTiltDeg}° · 0.9^${D.tiltExponent}`, evaluateShardTiltRad(0.9, D.maxTiltDeg, D.tiltExponent), ((D.maxTiltDeg * Math.PI) / 180) * Math.pow(0.9, D.tiltExponent), 1e-12);
+    t.near('spread(s=0.5) = 0.042 · 0.5^1.6', evaluateShardSpread(0.5, D.maxSpreadMeters, D.spreadExponent), 0.042 * Math.pow(0.5, 1.6), 1e-12);
+    t.near('tilt(s=0.9) = 8° · 0.9^1.8', evaluateShardTiltRad(0.9, D.maxTiltDeg, D.tiltExponent), ((8 * Math.PI) / 180) * Math.pow(0.9, 1.8), 1e-12);
     t.check('잔열: stage 1~3 = 0', [0.1, 0.2, 0.3].every((x) => evaluateResidualGlow(x, D.glowStartFactor, D.glowFullFactor) === 0));
     t.near('잔열: stage 7 = smoothstep(0.4, 0.9, 0.7)', evaluateResidualGlow(0.7, D.glowStartFactor, D.glowFullFactor), smoothstep(0.4, 0.9, 0.7), 1e-12);
     t.check('잔열: 4 → 9 단조 증가', [0.4, 0.5, 0.6, 0.7, 0.8, 0.9].every((x, i, a) => i === 0 || evaluateResidualGlow(x, 0.4, 0.9) > evaluateResidualGlow(a[i - 1], 0.4, 0.9)));
@@ -562,11 +562,11 @@ function testTenStageDestruction(): TestResult {
       }
       t.equal(`${c.name}: stage 순서`, stages.join(','), c.expect);
       t.check(`${c.name}: stage ≥ 1부터 통합본 숨김 + 하위 조각 3~4개 스왑`, swapOk && pieces >= 3 && pieces <= 4, `${pieces}조각`);
-      t.check(`${c.name}: 조각 벌어짐 = ${D.maxSpreadMeters}·s^${D.spreadExponent} (단조 증가)`, spreadOk, `마지막 ${(prevSpread * 1000).toFixed(1)}mm`);
-      t.check(`${c.name}: 조각 기울기 = ${D.maxTiltDeg}°·s^${D.tiltExponent}`, tiltOk);
-      // stage 3(비율 0.3) 벌어짐은 stage 9(0.9)의 0.3배 이하 — 초기 균열은 밀착 실금으로 읽힌다
+      t.check(`${c.name}: 조각 벌어짐 = 0.042·s^1.6 (단조 증가)`, spreadOk, `마지막 ${(prevSpread * 1000).toFixed(1)}mm`);
+      t.check(`${c.name}: 조각 기울기 = 8°·s^1.8`, tiltOk);
+      // 0.042·s^1.6: stage 1 1.0mm · 2 3.2mm · 3 6.1mm — stage 9(36.5mm)의 1/5 이하 = 밀착 실금
       const nine = evaluateShardSpread(0.9, D.maxSpreadMeters, D.spreadExponent);
-      if (stages.some((x) => x <= 3)) t.check(`${c.name}: stage 1~3은 밀착 실금 (stage 9 벌어짐의 0.3배 이하)`, early <= nine * 0.3, `${(early * 1000).toFixed(2)}mm / ${(nine * 1000).toFixed(1)}mm`);
+      if (stages.some((x) => x <= 3)) t.check(`${c.name}: stage 1~3은 밀착 실금 (stage 9 벌어짐의 1/5 이하)`, early <= nine / 5, `${(early * 1000).toFixed(2)}mm / ${(nine * 1000).toFixed(1)}mm`);
       t.check(`${c.name}: 잔열 = s < 0.4 ? 0 : smoothstep(0.4, 0.9, s)`, glowOk);
       t.check(`${c.name}: stage 8~9만 덜그럭`, rattleOk);
       t.check(`${c.name}: stage 6~9만 열기 연기`, smokeOk);

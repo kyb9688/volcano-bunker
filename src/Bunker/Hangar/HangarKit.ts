@@ -10,7 +10,6 @@ import type { ICarryReceiver } from '../../Core/Contracts/ICarryableItem.ts';
 import { GROUPS_INTERACTABLE_FIXTURE, GROUPS_WORLD } from '../../Core/Physics/CollisionGroups.ts';
 import type { BunkerHangarConfig } from '../../Data/Configs/BunkerHangarConfig.ts';
 import { VolcanicPaletteTokens } from '../../Data/VisualTokens/VolcanicPaletteTokens.ts';
-import { ProceduralPbrTextureFactory } from '../../Render/Textures/ProceduralPbrTextureFactory.ts';
 
 export const PALETTE = {
   structure: '#C8CFD6',
@@ -22,7 +21,6 @@ export const PALETTE = {
 
 export interface HangarMaterials {
   readonly structure: THREE.MeshStandardMaterial;
-  readonly floor: THREE.MeshStandardMaterial;
   readonly concrete: THREE.MeshStandardMaterial;
   readonly steel: THREE.MeshStandardMaterial;
   readonly darkSteel: THREE.MeshStandardMaterial;
@@ -39,29 +37,12 @@ export interface HangarMaterials {
 export function createHangarMaterials(visuals: boolean): HangarMaterials {
   const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
   const led = (hex: string, intensity: number) => std({ color: hex, emissive: hex, emissiveIntensity: intensity, roughness: 0.38, metalness: 0.05 });
-  /**
-   * 절차적 PBR 텍스처를 적용한 재질. material.userData.tileMeters가 상자 UV의 텍스처 1장이 차지하는 실제 크기(m)다.
-   * 텍스처가 색·러프니스·메탈니스를 모두 담으므로 재질의 roughness·metalness는 1로 두고 맵에 맡긴다.
-   */
-  const pbr = (
-    params: THREE.MeshStandardMaterialParameters,
-    kind: 'panel' | 'floor' | 'concrete' | 'metal',
-    tileMeters: number,
-    normalStrength: number,
-  ): THREE.MeshStandardMaterial => {
-    const mat = std({ ...params, roughness: 1, metalness: 1 });
-    mat.userData.tileMeters = tileMeters;
-    if (visuals) ProceduralPbrTextureFactory.apply(mat, kind, normalStrength);
-    return mat;
-  };
   return {
-    // 밝은 화이트 SF 연구소 패널 (이음새 홈·모서리 볼트·미세 도장 결, 2.4m 타일링)
-    structure: pbr({ color: '#BFC9D3', name: 'HangarPanel' }, 'panel', 2.4, 0.9),
-    // 세라믹·콘크리트 바닥 타일 (가는 줄눈·스커프·살짝 광나는 표면)
-    floor: pbr({ color: '#C8D1DA', name: 'HangarFloorTile' }, 'floor', 2.4, 0.8),
-    concrete: pbr({ color: '#C2CAD2', name: 'HangarConcrete' }, 'concrete', 2.4, 0.7),
-    steel: pbr({ color: '#AEB9C4', name: 'HangarSteel' }, 'metal', 1.2, 0.6),
-    darkSteel: pbr({ color: '#5A6470', name: 'HangarDarkSteel' }, 'metal', 1.2, 0.7),
+    // 눈부심·무아레 없는 매끈한 새틴 화이트-그레이 연구소 패널 (#D4DBE2)
+    structure: std({ color: '#D4DBE2', roughness: 0.48, metalness: 0.06 }),
+    concrete: std({ color: '#AEB7C0', roughness: 0.65, metalness: 0.06 }),
+    steel: std({ color: '#9BA5B0', roughness: 0.36, metalness: 0.45 }),
+    darkSteel: std({ color: '#38404A', roughness: 0.48, metalness: 0.38 }),
     stripe: std({ color: PALETTE.stripe, roughness: 0.42, metalness: 0.06 }),
     copper: std({ color: '#D96426', emissive: '#8A3008', emissiveIntensity: 0.12, roughness: 0.32, metalness: 0.35 }),
     rubber: std({ color: '#262C34', roughness: 0.88, metalness: 0.04 }),
@@ -69,41 +50,9 @@ export function createHangarMaterials(visuals: boolean): HangarMaterials {
     coldLed: std({ color: '#E8EFF5', emissive: '#CFDCE8', emissiveIntensity: 0.32, roughness: 0.35, metalness: 0 }),
     cyanLed: led(PALETTE.cyan, 0.45),
     lockedLed: led(PALETTE.locked, 0.45),
-    hazard: (() => {
-      const mat = std({ map: visuals ? hazardStripeTexture() : null, color: visuals ? '#FFFFFF' : PALETTE.stripe, roughness: 0.45, metalness: 0.06 });
-      mat.userData.tileMeters = 0.9;
-      return mat;
-    })(),
-    grate: pbr({ color: '#A8B2BC', name: 'HangarGrate' }, 'metal', 0.8, 0.8),
+    hazard: visuals ? std({ map: hazardStripeTexture(), roughness: 0.45, metalness: 0.06 }) : std({ color: PALETTE.stripe }),
+    grate: std({ color: '#8A949E', roughness: 0.5, metalness: 0.42 }),
   };
-}
-
-/**
- * 상자 메시의 UV를 실제 크기(m) 기준으로 다시 매긴다 (면 법선에 따라 월드-로컬 평면 좌표를 텍스처 타일 크기로 나눔).
- * 이렇게 해야 24×30m 벽에 2.4m 패널 텍스처가 늘어나지 않고 일정 간격으로 반복된다.
- * BoxGeometry 면 순서(+x, −x, +y, −y, +z, −z)에 맞춰 면별 재질(내벽 패널 / 외벽 콘크리트)의 타일 크기를 각각 쓴다.
- */
-const DEFAULT_TILE_METERS = 2.4;
-export function applyScaledBoxUv(geo: THREE.BufferGeometry, material: THREE.Material | THREE.Material[], at: readonly [number, number, number]): void {
-  const position = geo.attributes.position as THREE.BufferAttribute;
-  const normal = geo.attributes.normal as THREE.BufferAttribute;
-  const uv = geo.attributes.uv as THREE.BufferAttribute;
-  const list = Array.isArray(material) ? material : null;
-  for (let i = 0; i < position.count; i++) {
-    const face = Math.floor(i / 4);
-    const mat = list ? (list[face] ?? list[0]) : (material as THREE.Material);
-    const tile = (mat?.userData?.tileMeters as number | undefined) ?? DEFAULT_TILE_METERS;
-    const x = position.getX(i) + at[0];
-    const y = position.getY(i) + at[1];
-    const z = position.getZ(i) + at[2];
-    const ax = Math.abs(normal.getX(i));
-    const ay = Math.abs(normal.getY(i));
-    const az = Math.abs(normal.getZ(i));
-    if (ax >= ay && ax >= az) uv.setXY(i, z / tile, y / tile);
-    else if (ay >= ax && ay >= az) uv.setXY(i, x / tile, z / tile);
-    else uv.setXY(i, x / tile, y / tile);
-  }
-  uv.needsUpdate = true;
 }
 
 export interface HangarBuildContext {
@@ -136,13 +85,9 @@ export function box(ctx: HangarBuildContext, size: readonly [number, number, num
   let mesh: THREE.Mesh | null = null;
   const euler = new THREE.Euler(opts.rotX ?? 0, opts.rotY ?? 0, opts.rotZ ?? 0, 'YXZ');
   if (ctx.visuals) {
-    const geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
-    applyScaledBoxUv(geometry, opts.material ?? ctx.materials.structure, at);
-    mesh = new THREE.Mesh(geometry, opts.material ?? ctx.materials.structure);
+    mesh = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), opts.material ?? ctx.materials.structure);
     mesh.position.set(at[0], at[1], at[2]);
     mesh.rotation.copy(euler);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
     if (opts.name) mesh.name = opts.name;
     (opts.parent ?? ctx.root).add(mesh);
   }
@@ -171,8 +116,8 @@ export function fixedBox(ctx: HangarBuildContext, size: readonly [number, number
   return collider;
 }
 
-/** 원기둥 메시 (장식). from→to 두 점을 잇는다. 기본 24각 — 기둥·난간이 각져 보이지 않게 매끄럽게 쓴다. */
-export function strut(ctx: HangarBuildContext, from: THREE.Vector3Like, to: THREE.Vector3Like, radius: number, material: THREE.Material, parent: THREE.Object3D = ctx.root, radial = 24): THREE.Mesh | null {
+/** 원기둥 메시 (장식). from→to 두 점을 잇는다. */
+export function strut(ctx: HangarBuildContext, from: THREE.Vector3Like, to: THREE.Vector3Like, radius: number, material: THREE.Material, parent: THREE.Object3D = ctx.root, radial = 8): THREE.Mesh | null {
   if (!ctx.visuals) return null;
   const a = new THREE.Vector3(from.x, from.y, from.z);
   const b = new THREE.Vector3(to.x, to.y, to.z);
@@ -180,8 +125,6 @@ export function strut(ctx: HangarBuildContext, from: THREE.Vector3Like, to: THRE
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, radial), material);
   mesh.position.copy(a).add(b).multiplyScalar(0.5);
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
   parent.add(mesh);
   return mesh;
 }
@@ -244,44 +187,24 @@ export function signPanel(ctx: HangarBuildContext, lines: readonly SignLine[], w
   canvas.width = Math.max(64, Math.round(widthMeters * pxPerMeter));
   canvas.height = Math.max(32, Math.round(heightMeters * pxPerMeter));
   const g = canvas.getContext('2d')!;
-  if (opts.background) {
-    g.fillStyle = opts.background;
-    g.fillRect(0, 0, canvas.width, canvas.height);
-  } else {
-    const grad = g.createLinearGradient(0, 0, 0, canvas.height);
-    grad.addColorStop(0, '#1A2B3C');
-    grad.addColorStop(0.55, '#10202E');
-    grad.addColorStop(1, '#091420');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, canvas.width, canvas.height);
-  }
+  g.fillStyle = opts.background ?? '#132433';
+  g.fillRect(0, 0, canvas.width, canvas.height);
   if (opts.border) {
     g.strokeStyle = opts.border;
-    g.lineWidth = Math.max(4, canvas.height * 0.055);
+    g.lineWidth = Math.max(4, canvas.height * 0.05);
     g.strokeRect(g.lineWidth / 2, g.lineWidth / 2, canvas.width - g.lineWidth, canvas.height - g.lineWidth);
-    // 상단 포인트 바 (다이제틱 표시판이 작은 화면에서도 또렷하게 읽힌다)
-    g.fillStyle = opts.border;
-    g.globalAlpha = 0.9;
-    g.fillRect(0, 0, canvas.width, Math.max(3, canvas.height * 0.05));
-    g.globalAlpha = 1;
   }
-  const total = lines.reduce((s, l) => s + l.size * 1.3, 0);
+  const total = lines.reduce((s, l) => s + l.size * 1.25, 0);
   let y = (canvas.height - total * canvas.height) / 2;
   g.textAlign = 'center';
   g.textBaseline = 'top';
-  const spacing = g as CanvasRenderingContext2D & { letterSpacing?: string };
   for (const line of lines) {
-    const px = Math.max(10, Math.round(line.size * canvas.height));
-    g.font = `800 ${px}px "Pretendard", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif`;
-    if ('letterSpacing' in spacing) spacing.letterSpacing = `${Math.max(1, Math.round(px * 0.06))}px`;
-    g.shadowColor = 'rgba(0,0,0,0.55)';
-    g.shadowBlur = Math.max(2, px * 0.18);
+    const px = Math.round(line.size * canvas.height);
+    g.font = `700 ${px}px Consolas, "D2Coding", "Malgun Gothic", monospace`;
     g.fillStyle = line.color;
-    g.fillText(line.text, canvas.width / 2, y, canvas.width * 0.9);
-    g.shadowBlur = 0;
-    y += line.size * 1.3 * canvas.height;
+    g.fillText(line.text, canvas.width / 2, y, canvas.width * 0.92);
+    y += line.size * 1.25 * canvas.height;
   }
-  if ('letterSpacing' in spacing) spacing.letterSpacing = '0px';
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;

@@ -185,7 +185,7 @@ export class ExosuitAssemblyDock {
       }
       for (let k = 0; k < 4; k++) {
         const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
-        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, cylH - 0.24, 10), m.cyanLed);
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, cylH - 0.24, 6), m.cyanLed);
         beam.position.set(Math.cos(a) * (cylR - 0.05), cylH / 2 + 0.1, Math.sin(a) * (cylR - 0.05));
         f.group.add(beam);
       }
@@ -203,11 +203,11 @@ export class ExosuitAssemblyDock {
         const sh = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), m.stripe);
         sh.position.set(sx * 0.38, 1.6, 0);
         mannequin.add(sh);
-        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.62, 24), suitWhite);
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.62, 12), suitWhite);
         arm.position.set(sx * 0.42, 1.24, 0.02);
         arm.rotation.z = sx * 0.08;
         mannequin.add(arm);
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.86, 24), suitWhite);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.86, 12), suitWhite);
         leg.position.set(sx * 0.18, 0.54, 0);
         mannequin.add(leg);
         const knee = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.16), m.stripe);
@@ -305,7 +305,7 @@ export class ExosuitAssemblyDock {
       strut(ctx, { x: 0, y: 0, z: 0 }, elbow, 0.08, m.steel, arm);
       strut(ctx, elbow, tip, 0.06, m.steel, arm);
       strut(ctx, { x: 0, y: 0.2, z: 0 }, elbow.clone().multiplyScalar(0.7), 0.035, m.copper, arm);
-      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.2, 24), m.darkSteel);
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.2, 10), m.darkSteel);
       head.position.copy(tip);
       arm.add(head);
       this.arms.push(arm);
@@ -325,32 +325,32 @@ export class ExosuitAssemblyDock {
     const upper = new THREE.Mesh(new THREE.BoxGeometry(L1, 0.09, 0.09), m.steel);
     upper.position.x = L1 / 2;
     this.wrenchShoulder.add(upper);
-    const shoulderHub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 24), m.stripe);
+    const shoulderHub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 14), m.stripe);
     shoulderHub.rotation.x = Math.PI / 2;
     this.wrenchShoulder.add(shoulderHub);
-    const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, L1 * 0.7, 16), m.copper);
+    const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, L1 * 0.7, 8), m.copper);
     piston.rotation.z = Math.PI / 2;
     piston.position.set(L1 * 0.45, 0.07, 0);
     this.wrenchShoulder.add(piston);
     this.wrenchElbow.position.x = L1;
     this.wrenchShoulder.add(this.wrenchElbow);
-    const elbowHub = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.12, 24), m.stripe);
+    const elbowHub = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.12, 14), m.stripe);
     elbowHub.rotation.x = Math.PI / 2;
     this.wrenchElbow.add(elbowHub);
     const fore = new THREE.Mesh(new THREE.BoxGeometry(L2, 0.07, 0.07), m.steel);
     fore.position.x = L2 / 2;
     this.wrenchElbow.add(fore);
-    const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, L2 * 0.9, 12), m.rubber);
+    const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, L2 * 0.9, 6), m.rubber);
     hose.rotation.z = Math.PI / 2;
     hose.position.set(L2 * 0.5, -0.06, 0.03);
     this.wrenchElbow.add(hose);
     this.wrenchHead.position.x = L2;
     this.wrenchElbow.add(this.wrenchHead);
-    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 24), m.darkSteel);
+    const motor = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), m.darkSteel);
     motor.rotation.z = Math.PI / 2;
     motor.position.x = -0.05;
     this.wrenchHead.add(motor);
-    const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.08, 24), m.copper);
+    const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.08, 6), m.copper);
     socket.rotation.z = Math.PI / 2;
     socket.position.x = 0.03;
     socket.name = 'WrenchSocket';
@@ -391,7 +391,7 @@ export class ExosuitAssemblyDock {
     this.beaconPivot.position.set(1.95, ledY + 0.05, headerZ);
     f.group.add(this.beaconPivot);
     f.box([0.2, 0.08, 0.2], [1.95, ledY - 0.1, headerZ], m.darkSteel);
-    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 24), this.beaconMaterial);
+    const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.18, 14), this.beaconMaterial);
     dome.name = 'DockBeacon';
     this.beaconPivot.add(dome);
     const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.14, 0.12), m.steel);
@@ -482,7 +482,7 @@ export class ExosuitAssemblyDock {
     this.leverPivot.position.set(leverLocal[0], ly + standH + 0.02, leverLocal[2]);
     this.leverPivot.name = 'ExosuitIgnitionLever';
     f.group.add(this.leverPivot);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.45, 24), m.stripe);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.45, 10), m.stripe);
     handle.position.y = 0.225;
     this.leverPivot.add(handle);
     this.leverKnob = m.lockedLed.clone();
