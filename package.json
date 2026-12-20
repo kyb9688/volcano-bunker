@@ -1,0 +1,24 @@
+{
+  "name": "volcano-bunker",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "typecheck": "tsc",
+    "check:arch": "node scripts/check-architecture.mjs",
+    "check": "tsc && node scripts/check-architecture.mjs && node src/Debug/runVerifiers.ts",
+    "preview": "vite preview",
+    "verify": "node src/Debug/runVerifiers.ts"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.3"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0"
+  }
+}
