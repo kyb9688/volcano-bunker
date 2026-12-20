@@ -28,12 +28,14 @@ namespace VolcanoBunker.UI
     public class PrototypeHudController : MonoBehaviour
     {
         [Header("Core References")]
+        public Font uiFont;
         public GameEventBus eventBus;
         public GameStateManager stateManager;
         public GameEconomyRoot economyRoot;
         public BunkerFirstPersonController bunkerController;
         public DetectorSystem detectorSystem;
         public PartRestorationWorkbench restorationWorkbench;
+        public Transform droneCompassSource;
 
         [Header("Panels")]
         public GameObject bunkerPanel;
@@ -43,17 +45,23 @@ namespace VolcanoBunker.UI
 
         [Header("Shared Elements")]
         public Image crosshairImage;
+        public Image[] crosshairParts;
         public Text promptText;
         public Text noticeText;
         public Text stateBadgeText;
         public Text targetInfoText;
 
         [Header("Drone Elements")]
+        public Text compassText;
+        public Text fpvZoneBadgeText;
         public Slider batterySlider;
         public Image batteryFillImage;
         public Text batteryText;
+        public Text batteryPercentText;
         public Slider heatSlider;
+        public Text heatStatusText;
         public Text cargoText;
+        public Text coolantText;
         public Text zoneText;
         public Text detectorStatusText;
 
@@ -82,7 +90,7 @@ namespace VolcanoBunker.UI
 
         private void Awake()
         {
-            _uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            _uiFont = uiFont != null ? uiFont : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (_uiFont == null)
             {
                 _uiFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
@@ -195,6 +203,17 @@ namespace VolcanoBunker.UI
 
             UpdatePointerLockHint();
             UpdateDetectorHudText();
+            UpdateCompassText();
+        }
+
+        private void UpdateCompassText()
+        {
+            if (compassText == null || droneCompassSource == null) return;
+            float yaw = droneCompassSource.eulerAngles.y;
+            float heading = Mathf.Repeat(yaw - 180f, 360f);
+            string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
+            int idx = Mathf.RoundToInt(heading / 45f) % 8;
+            compassText.text = $"◄  NW    330    345    [{dirs[idx]} {Mathf.RoundToInt(heading):000}°]    015    030    NE  ►";
         }
 
         private void UpdatePointerLockHint()
@@ -268,12 +287,19 @@ namespace VolcanoBunker.UI
             if (dronePanel != null) dronePanel.SetActive(isDrone);
             if (restorationPanel != null) restorationPanel.SetActive(isRestore);
             if (crosshairImage != null) crosshairImage.enabled = !isRestore;
+            if (crosshairParts != null)
+            {
+                for (int i = 0; i < crosshairParts.Length; i++)
+                {
+                    if (crosshairParts[i] != null) crosshairParts[i].enabled = !isRestore;
+                }
+            }
 
             if (stateBadgeText != null)
             {
                 stateBadgeText.text = isDrone
-                    ? "MODE: EXTERIOR DRONE"
-                    : (isRestore ? "MODE: 360° RESTORATION BENCH" : "MODE: COMPACT BUNKER FPS");
+                    ? "DRN-01  ●  FPV LINK"
+                    : (isRestore ? "BENCH-01  ●  360° RESTORATION" : "BUNKER-01  ●  INTERIOR");
             }
         }
 
@@ -291,9 +317,18 @@ namespace VolcanoBunker.UI
             {
                 batteryText.text = $"배터리 {evt.Current:F0} / {evt.Max:F0}";
             }
+            if (batteryPercentText != null)
+            {
+                batteryPercentText.text = $"{Mathf.RoundToInt(ratio * 100f)}%";
+            }
             if (heatSlider != null)
             {
                 heatSlider.value = Mathf.Clamp01(evt.HeatLoadRatio);
+            }
+            if (heatStatusText != null)
+            {
+                heatStatusText.text = evt.HeatLoadRatio > 0.65f ? "과열 주의" : "안전";
+                heatStatusText.color = evt.HeatLoadRatio > 0.65f ? new Color(1f, 0.42f, 0.16f) : new Color(0.28f, 0.92f, 0.56f);
             }
         }
 
@@ -357,6 +392,10 @@ namespace VolcanoBunker.UI
             {
                 zoneText.text = $"{evt.ZoneId} ({evt.DisplayName})  열기 x{evt.HeatMultiplier:F1}";
             }
+            if (fpvZoneBadgeText != null)
+            {
+                fpvZoneBadgeText.text = $"{evt.ZoneId} · {evt.DisplayName}  (x{evt.HeatMultiplier:F1})";
+            }
         }
 
         private void HandleFocusChanged(InteractionFocusChangedEvent evt)
@@ -371,23 +410,26 @@ namespace VolcanoBunker.UI
 
         private void HandleStrikeTargetChanged(StrikeTargetChangedEvent evt)
         {
-            if (crosshairImage != null)
+            Color targetColor = new Color(1f, 1f, 1f, 0.72f);
+            switch (evt.Kind)
             {
-                switch (evt.Kind)
+                case StrikeTargetKind.Part:
+                    targetColor = new Color(0.15f, 0.95f, 1.0f);
+                    break;
+                case StrikeTargetKind.Special:
+                    targetColor = new Color(1.0f, 0.72f, 0.20f);
+                    break;
+                case StrikeTargetKind.Tile:
+                case StrikeTargetKind.Node:
+                    targetColor = new Color(1.0f, 0.88f, 0.45f);
+                    break;
+            }
+            if (crosshairImage != null) crosshairImage.color = targetColor;
+            if (crosshairParts != null)
+            {
+                for (int i = 0; i < crosshairParts.Length; i++)
                 {
-                    case StrikeTargetKind.Part:
-                        crosshairImage.color = new Color(0.15f, 0.95f, 1.0f);
-                        break;
-                    case StrikeTargetKind.Special:
-                        crosshairImage.color = new Color(1.0f, 0.72f, 0.20f);
-                        break;
-                    case StrikeTargetKind.Tile:
-                    case StrikeTargetKind.Node:
-                        crosshairImage.color = new Color(1.0f, 0.95f, 0.75f);
-                        break;
-                    default:
-                        crosshairImage.color = new Color(1f, 1f, 1f, 0.65f);
-                        break;
+                    if (crosshairParts[i] != null) crosshairParts[i].color = targetColor;
                 }
             }
             if (targetInfoText != null)
@@ -431,6 +473,10 @@ namespace VolcanoBunker.UI
                     $"재화  합금:{inv.CurrencyAmount(ProcessedCurrencyType.RebuildAlloy)}  " +
                     $"열전지:{inv.CurrencyAmount(ProcessedCurrencyType.ThermalCell)}  " +
                     $"냉각제:{inv.CurrencyAmount(ProcessedCurrencyType.CoolantCartridge)}";
+            }
+            if (coolantText != null)
+            {
+                coolantText.text = $"[C] 냉각제 x{inv.CurrencyAmount(ProcessedCurrencyType.CoolantCartridge)}";
             }
             if (partsSummaryText != null)
             {

@@ -23,6 +23,7 @@ namespace VolcanoBunker.World
         public Transform cellContainer;
         public Material crustSharedMaterial;
         public Material soilSharedMaterial;
+        public Texture2D crustAlbedoTexture;
 
         [Header("Prototype Grid Bounds (centered around hatch)")]
         public int gridHalfWidthCells = 12;
@@ -82,7 +83,7 @@ namespace VolcanoBunker.World
             Color soilMin = ParseHexOrDefault(visualCfg.soilColorMinHex, new Color(0.722f, 0.541f, 0.353f));   // #B88A5A
             Color soilMax = ParseHexOrDefault(visualCfg.soilColorMaxHex, new Color(0.776f, 0.612f, 0.427f));   // #C69C6D
 
-            ConfigureMaterials(crustMax, Color.Lerp(soilMin, soilMax, 0.5f));
+            ConfigureMaterials(crustAlbedoTexture != null ? Color.white : crustMax, Color.Lerp(soilMin, soilMax, 0.5f));
 
             float protoHatchClearRadius = 1.6f;
             Vector3 origin = hatchCenter != null ? hatchCenter.position : transform.position;
@@ -147,7 +148,16 @@ namespace VolcanoBunker.World
                     var mr = go.GetComponent<MeshRenderer>();
                     mr.sharedMaterial = crustSharedMaterial;
 
-                    Color baseTint = Color.Lerp(crustMin, crustMax, (float)rng.NextDouble());
+                    Color baseTint;
+                    if (crustAlbedoTexture != null)
+                    {
+                        float shade = Mathf.Lerp(0.82f, 1.22f, (float)rng.NextDouble());
+                        baseTint = new Color(shade * 0.96f, shade * 0.98f, shade * 1.04f);
+                    }
+                    else
+                    {
+                        baseTint = Color.Lerp(crustMin, crustMax, (float)rng.NextDouble());
+                    }
                     Color tileColor = ApplySpecialSubtleTint(nodeTypeId, baseTint);
 
                     var cell = go.AddComponent<VolcanicCrustCell>();
@@ -166,15 +176,17 @@ namespace VolcanoBunker.World
             {
                 crustSharedMaterial = new Material(shader);
             }
-            if (_crustBevelAoTex == null)
+            Texture2D texToUse = crustAlbedoTexture;
+            if (texToUse == null)
             {
-                _crustBevelAoTex = CreateBevelAoTexture(64);
+                if (_crustBevelAoTex == null) _crustBevelAoTex = CreateBevelAoTexture(64);
+                texToUse = _crustBevelAoTex;
             }
             crustSharedMaterial.color = crustTint;
             if (crustSharedMaterial.HasProperty("_BaseColor")) crustSharedMaterial.SetColor("_BaseColor", crustTint);
-            if (crustSharedMaterial.HasProperty("_BaseMap")) crustSharedMaterial.SetTexture("_BaseMap", _crustBevelAoTex);
-            crustSharedMaterial.mainTexture = _crustBevelAoTex;
-            if (crustSharedMaterial.HasProperty("_Smoothness")) crustSharedMaterial.SetFloat("_Smoothness", 0.22f);
+            if (crustSharedMaterial.HasProperty("_BaseMap")) crustSharedMaterial.SetTexture("_BaseMap", texToUse);
+            crustSharedMaterial.mainTexture = texToUse;
+            if (crustSharedMaterial.HasProperty("_Smoothness")) crustSharedMaterial.SetFloat("_Smoothness", 0.24f);
 
             if (soilSharedMaterial != null)
             {
