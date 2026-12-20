@@ -682,7 +682,13 @@ namespace VolcanoBunker.Editor
             {
                 urpAsset.supportsHDR = true; // Bloom threshold 0.9 & ACES Tonemapping 필수
                 urpAsset.shadowDistance = 48f;
-                urpAsset.mainLightShadowmapResolution = 2048;
+                var urpSo = new SerializedObject(urpAsset);
+                var shadowResProp = urpSo.FindProperty("m_MainLightShadowmapResolution");
+                if (shadowResProp != null)
+                {
+                    shadowResProp.intValue = 2048;
+                    urpSo.ApplyModifiedPropertiesWithoutUndo();
+                }
                 EditorUtility.SetDirty(urpAsset);
                 GraphicsSettings.defaultRenderPipeline = urpAsset;
 
