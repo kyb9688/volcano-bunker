@@ -24,6 +24,7 @@ namespace VolcanoBunker.World
         public Material crustSharedMaterial;
         public Material soilSharedMaterial;
         public Texture2D crustAlbedoTexture;
+        public VolcanoVfxLibrary vfxLibrary;
 
         [Header("Prototype Grid Bounds (centered around hatch)")]
         public int gridHalfWidthCells = 12;
@@ -162,7 +163,7 @@ namespace VolcanoBunker.World
                     Color tileColor = ApplySpecialSubtleTint(nodeTypeId, baseTint);
 
                     var cell = go.AddComponent<VolcanicCrustCell>();
-                    cell.Initialize(this, id, gx, gz, zoneId, nodeTypeId, surfaceAfter, canGrowGrass, hp, reqTier, drops, tileColor);
+                    cell.Initialize(this, id, gx, gz, zoneId, nodeTypeId, surfaceAfter, canGrowGrass, hp, reqTier, drops, tileColor, vfxLibrary);
 
                     // 특수 광맥 타일 위에 KayKit 암석/광물 프롭을 올려 평면 큐브 느낌 제거
                     if (cell.IsSpecial && config.kayKitVisuals != null)

@@ -1,0 +1,54 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9e60f017de1d45046831e2e6db9bac94, type: 3}
+  m_Name: VolcanoGameConfig
+  m_EditorClassIdentifier: Assembly-CSharp::VolcanoBunker.Data.VolcanoGameConfigSO
+  kayKitVisuals:
+    rockPrefabs:
+    - {fileID: 919132149155446097, guid: 262cc7f2153b0eb4aa00a7a6ec79ba2f, type: 3}
+    - {fileID: 919132149155446097, guid: 59628ad63d428be419804ee86ffcf4fd, type: 3}
+    - {fileID: 919132149155446097, guid: 453fe6fa0b091f3489134a30305c8c0a, type: 3}
+    - {fileID: 919132149155446097, guid: 21e4c6eb482159547b8d4c3a53c45d54, type: 3}
+    oreDropPrefabs:
+    - {fileID: 919132149155446097, guid: 262cc7f2153b0eb4aa00a7a6ec79ba2f, type: 3}
+    - {fileID: 919132149155446097, guid: f80297b641297e14eb71e1732113cf70, type: 3}
+    - {fileID: 919132149155446097, guid: d821d0c50ab383340a1783350c3e0171, type: 3}
+    - {fileID: 919132149155446097, guid: 35e832b4a6f77d7488998fbba907c697, type: 3}
+    detectorPartPrefabs:
+    - {fileID: 919132149155446097, guid: 0b48f4bbc0eb54e4b827bf0cdb34070f, type: 3}
+    - {fileID: 919132149155446097, guid: aba3239fddda4e843882e05fb9d2bc99, type: 3}
+    - {fileID: 919132149155446097, guid: c106470ec53d70a4cb72cc763885e3f2, type: 3}
+    exosuitPartPrefabs:
+    - {fileID: 919132149155446097, guid: 656ef2d796b338c4e84e457791cce4d7, type: 3}
+    - {fileID: 919132149155446097, guid: fff52892742e9f34ab7a2aaf0a517cf4, type: 3}
+    - {fileID: 919132149155446097, guid: ff25b08d4729a804cb7b3224023f5a98, type: 3}
+    - {fileID: 919132149155446097, guid: 4c07716424d16a74d9794bf040420a3e, type: 3}
+    - {fileID: 919132149155446097, guid: 498b27b4b102c0e4982a4eb6b5e870f0, type: 3}
+    detectorTrophyPrefab: {fileID: 919132149155446097, guid: dc8d5d3eb43d35444a2e67184a5070c5, type: 3}
+    exosuitTrophyPrefab: {fileID: 919132149155446097, guid: 20e82619510eba947b8978fea82e3186, type: 3}
+    spaceBaseMaterial: {fileID: 2100000, guid: 3b8da4a3209afc040b6dd6733394b13b, type: 2}
+    prototypeMaterial: {fileID: 2100000, guid: 7c7fc31367a595843957b2756261e576, type: 2}
+    charcoalRockMaterial: {fileID: 2100000, guid: 606113575ef894f4e86a484d29789093, type: 2}
+    accentOrangeMaterial: {fileID: 2100000, guid: cb21cd2f424714c4ba4134f2ff3960a3, type: 2}
+    accentCyanMaterial: {fileID: 2100000, guid: e886e28f5f283924c8d6b01b8e0b692a, type: 2}
+    hologramCyanMaterial: {fileID: 2100000, guid: 337642d197a32bd4787094c64b97914c, type: 2}
+  upgradesJson: {fileID: 4900000, guid: 3376a666ac97bb54b8365d4c1ba65f0c, type: 3}
+  chiselHarvestJson: {fileID: 4900000, guid: be855bad3e67fc44eb475b9ad2b7e8c0, type: 3}
+  droneRigJson: {fileID: 4900000, guid: b2bfb7f1321da924193c7c27ca9af065, type: 3}
+  volcanicNodesJson: {fileID: 4900000, guid: 6664ec60d171ed748b6b8f3d04e35920, type: 3}
+  volcanicCrustTilesJson: {fileID: 4900000, guid: 491e4041895a595428fb63a44a548b3c, type: 3}
+  exteriorZonesJson: {fileID: 4900000, guid: b377f675fd617ed45819a33149c7f6e6, type: 3}
+  exosuitPartsJson: {fileID: 4900000, guid: ad096e7428d10bf44939a4a06465262e, type: 3}
+  processingStationsJson: {fileID: 4900000, guid: d0b4ddab1d9c86e428c5868d51136779, type: 3}
+  bunkerHangarJson: {fileID: 4900000, guid: 98d17bf193de6734ab9084046887d03c, type: 3}
+  stage1BalanceJson: {fileID: 4900000, guid: 5c8115f7214e0094b8f52733ebdc0fa2, type: 3}
+  overhaulCoreLoopJson: {fileID: 4900000, guid: d40684be36313144488b3f4771629177, type: 3}

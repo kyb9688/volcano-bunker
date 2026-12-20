@@ -1,5 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
+using LitMotion;
+using LitMotion.Extensions;
 using UnityEngine;
 using VolcanoBunker.Core;
 using VolcanoBunker.Data;
@@ -22,6 +24,7 @@ namespace VolcanoBunker.Bunker
         public TrophyShowcaseWall trophyWall;
         public Transform hologramAnchor;
         public Transform launchFromPlayerAnchor;
+        public VolcanoVfxLibrary vfxLibrary;
 
         private HologramAssemblyConfigDto _cfg = new HologramAssemblyConfigDto();
         private bool _blueprintShown;
@@ -166,27 +169,24 @@ namespace VolcanoBunker.Bunker
             Vector3 startLocal = hologramAnchor.InverseTransformPoint(startWorld);
 
             float dur = Mathf.Max(0.2f, _cfg.snapFlyDurationSec);
-            float elapsed = 0f;
-            while (elapsed < dur)
-            {
-                elapsed += Time.deltaTime;
-                float t = Mathf.Clamp01(elapsed / dur);
-                // Ease-out back 탄성 스냅
-                float c1 = 1.70158f;
-                float c3 = c1 + 1f;
-                float ease = 1f + c3 * Mathf.Pow(t - 1f, 3f) + c1 * Mathf.Pow(t - 1f, 2f);
+            solidGo.transform.localPosition = startLocal;
+            solidGo.transform.localScale = targetScale * 0.75f;
 
-                solidGo.transform.localPosition = Vector3.LerpUnclamped(startLocal, targetLocalPos, ease);
-                float pop = t > 0.72f
-                    ? Mathf.Lerp(_cfg.snapOvershootScale, 1f, (t - 0.72f) / 0.28f)
-                    : Mathf.Lerp(0.75f, _cfg.snapOvershootScale, t / 0.72f);
-                solidGo.transform.localScale = targetScale * pop;
-                yield return null;
-            }
+            var posMotion = LMotion.Create(startLocal, targetLocalPos, dur)
+                .WithEase(Ease.OutBack)
+                .BindToLocalPosition(solidGo.transform);
+            var scaleMotion = LMotion.Create(targetScale * 0.75f, targetScale, dur)
+                .WithEase(Ease.OutBack)
+                .BindToLocalScale(solidGo.transform);
+
+            yield return new WaitForSeconds(dur);
+            if (posMotion.IsActive()) posMotion.Complete();
+            if (scaleMotion.IsActive()) scaleMotion.Complete();
 
             solidGo.transform.localPosition = targetLocalPos;
             solidGo.transform.localScale = targetScale;
             ProceduralSfx.PlayAssemblySnap();
+            vfxLibrary?.SpawnImpactSpark(solidGo.transform.position, Vector3.up);
 
             if (_holoSlots.TryGetValue(partId, out var holoGo) && holoGo != null)
             {

@@ -1,3 +1,4 @@
+using LitMotion;
 using UnityEngine;
 using VolcanoBunker.Core;
 using VolcanoBunker.Data;
@@ -37,6 +38,7 @@ namespace VolcanoBunker.Economy
         private Vector3 _velocity;
         private float _recheckTimer;
         private bool _stranded;
+        private MotionHandle _popHandle;
 
         public void Initialize(
             RawMaterialType materialType,
@@ -66,6 +68,32 @@ namespace VolcanoBunker.Economy
             _phase = DropPhase.PopArc;
             _phaseTimer = 0f;
             transform.position = _arcStart;
+
+            // LitMotion 기반 Pop 점프 궤적 (완료 후 수식 기반 0.4~0.6s 부유·자전 단계로 전환)
+            if (_popHandle.IsActive()) _popHandle.Cancel();
+            float popDur = Mathf.Max(0.05f, _dropParams.popArcDurationSec);
+            _popHandle = LMotion.Create(0f, 1f, popDur)
+                .WithEase(Ease.OutQuad)
+                .WithOnComplete(() =>
+                {
+                    if (this == null) return;
+                    _hoverAnchor = _arcEnd;
+                    _phase = DropPhase.HoverRotate;
+                    _phaseTimer = 0f;
+                })
+                .Bind(t =>
+                {
+                    if (this == null) return;
+                    Vector3 flat = Vector3.Lerp(_arcStart, _arcEnd, t);
+                    float baseH = Mathf.Lerp(_arcStart.y, _arcEnd.y, t);
+                    float arcLift = 4f * t * (1f - t) * (_arcPeakY - baseH);
+                    transform.position = new Vector3(flat.x, baseH + arcLift, flat.z);
+                });
+        }
+
+        private void OnDestroy()
+        {
+            if (_popHandle.IsActive()) _popHandle.Cancel();
         }
 
         private void Update()
@@ -89,21 +117,7 @@ namespace VolcanoBunker.Economy
 
         private void UpdatePopArc()
         {
-            float duration = Mathf.Max(0.05f, _dropParams.popArcDurationSec);
-            float t = Mathf.Clamp01(_phaseTimer / duration);
-            Vector3 flat = Vector3.Lerp(_arcStart, _arcEnd, t);
-            // 포물선 궤적 (정점 t=0.5에서 _arcPeakY 도달)
-            float baseH = Mathf.Lerp(_arcStart.y, _arcEnd.y, t);
-            float arcLift = 4f * t * (1f - t) * (_arcPeakY - baseH);
-            transform.position = new Vector3(flat.x, baseH + arcLift, flat.z);
             transform.Rotate(new Vector3(0.4f, 1f, 0.25f), 220f * Time.deltaTime, Space.World);
-
-            if (t >= 1f)
-            {
-                _hoverAnchor = _arcEnd;
-                _phase = DropPhase.HoverRotate;
-                _phaseTimer = 0f;
-            }
         }
 
         private void UpdateHoverRotate(float dt)

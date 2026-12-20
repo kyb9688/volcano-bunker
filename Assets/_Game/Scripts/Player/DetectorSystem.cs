@@ -19,6 +19,7 @@ namespace VolcanoBunker.Player
         public GameEventBus eventBus;
         public GameStateManager stateManager;
         public SubsurfacePartDiscovery partDiscovery;
+        public VolcanoVfxLibrary vfxLibrary;
 
         [Header("Runtime State")]
         [SerializeField] private bool isUnlocked;
@@ -126,6 +127,7 @@ namespace VolcanoBunker.Player
 
             lastHint = hint;
             ProceduralSfx.PlaySonarPing();
+            vfxLibrary?.SpawnSonarPulse(new Vector3(origin.x, 0.16f, origin.z), currentRadiusMeters);
 
             _waveElapsed = 0f;
             _waveTargetRadius = currentRadiusMeters;

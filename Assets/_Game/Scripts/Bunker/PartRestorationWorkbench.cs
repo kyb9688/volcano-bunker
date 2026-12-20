@@ -31,6 +31,7 @@ namespace VolcanoBunker.Bunker
         public Transform inspectionPivot;
         public Transform cameraRestPose;
         public Transform cameraZoomPose;
+        public VolcanoVfxLibrary vfxLibrary;
 
         private RestorationConfigDto _cfg = new RestorationConfigDto();
         private bool _isActive;
@@ -355,6 +356,8 @@ namespace VolcanoBunker.Bunker
             if (outDir.sqrMagnitude < 0.01f) outDir = Random.onUnitSphere;
 
             // 돌가루 + 파편 비산 연출
+            vfxLibrary?.SpawnRockDust(pos);
+            vfxLibrary?.SpawnImpactSpark(pos, outDir);
             SpawnShellDebris(pos, outDir, config != null ? config.kayKitVisuals : null);
             Destroy(piece.gameObject);
         }

@@ -1,4 +1,6 @@
 using System;
+using LitMotion;
+using LitMotion.Extensions;
 using UnityEngine;
 using VolcanoBunker.Core;
 using VolcanoBunker.Data;
@@ -41,13 +43,14 @@ namespace VolcanoBunker.World
         [Header("Visuals")]
         public MeshRenderer meshRenderer;
         public Collider cellCollider;
+        public VolcanoVfxLibrary vfxLibrary;
 
         private VolcanicTileGrid _ownerGrid;
         private Vector3 _baseLocalScale;
         private Color _baseColor;
         private MaterialPropertyBlock _mpb;
         private float _hitFlashTimer;
-        private float _squashTimer;
+        private MotionHandle _punchHandle;
 
         public bool IsCleared => surfaceState != TileSurfaceState.COVERED_CRUST;
         public bool IsSpecial => !string.Equals(nodeTypeId, "crust_tile_basic", StringComparison.OrdinalIgnoreCase);
@@ -64,9 +67,11 @@ namespace VolcanoBunker.World
             float hp,
             int reqTier,
             NodeDropDefDto[] nodeDrops,
-            Color baseColor)
+            Color baseColor,
+            VolcanoVfxLibrary vfx = null)
         {
             _ownerGrid = ownerGrid;
+            vfxLibrary = vfx;
             tileId = id;
             gridX = gx;
             gridZ = gz;
@@ -98,13 +103,11 @@ namespace VolcanoBunker.World
                 _hitFlashTimer = Mathf.Max(0f, _hitFlashTimer - dt);
                 UpdateDamageVisual();
             }
-            if (_squashTimer > 0f)
-            {
-                _squashTimer = Mathf.Max(0f, _squashTimer - dt);
-                float t = _squashTimer / 0.12f;
-                float sy = Mathf.Lerp(1f, 0.80f, t);
-                transform.localScale = new Vector3(_baseLocalScale.x, _baseLocalScale.y * sy, _baseLocalScale.z);
-            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_punchHandle.IsActive()) _punchHandle.Cancel();
         }
 
         public CellDamageResult ApplyDamage(float damage, int toolTier)
@@ -127,9 +130,11 @@ namespace VolcanoBunker.World
 
             if (currentHp <= 0f)
             {
+                if (_punchHandle.IsActive()) _punchHandle.Cancel();
                 surfaceState = surfaceAfter;
                 if (cellCollider != null) cellCollider.enabled = false;
                 if (meshRenderer != null) meshRenderer.enabled = false;
+                vfxLibrary?.SpawnRockDust(transform.position);
                 gameObject.SetActive(false);
 
                 _ownerGrid?.NotifyCellCleared(this);
@@ -145,7 +150,10 @@ namespace VolcanoBunker.World
             }
 
             _hitFlashTimer = 0.14f;
-            _squashTimer = 0.12f;
+            if (_punchHandle.IsActive()) _punchHandle.Cancel();
+            transform.localScale = _baseLocalScale;
+            _punchHandle = LMotion.Punch.Create(_baseLocalScale, _baseLocalScale * 0.12f, 0.15f)
+                .BindToLocalScale(transform);
             UpdateDamageVisual();
 
             return new CellDamageResult

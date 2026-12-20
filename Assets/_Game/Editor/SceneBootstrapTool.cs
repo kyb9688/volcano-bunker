@@ -101,10 +101,15 @@ namespace VolcanoBunker.Editor
             volume.priority = 1f;
             volume.sharedProfile = volumeProfile;
 
-            // 4) GameRoot (Core / Economy / Gauge / SFX / Atmosphere / StateMachine)
+            // 4) GameRoot (Core / Economy / Gauge / SFX / VFX / Atmosphere / StateMachine)
             var rootGo = new GameObject("GameRoot");
             var eventBus = rootGo.AddComponent<GameEventBus>();
             rootGo.AddComponent<ProceduralSfx>();
+            var vfxLibrary = rootGo.AddComponent<VolcanoVfxLibrary>();
+            VfxPrefabFactory.EnsureAllVfxPrefabs(
+                out vfxLibrary.impactSparkPrefab,
+                out vfxLibrary.rockDustPrefab,
+                out vfxLibrary.sonarPulsePrefab);
             var economyRoot = rootGo.AddComponent<GameEconomyRoot>();
             var workshop = rootGo.AddComponent<ProcessingWorkshopController>();
             var gaugeSystem = rootGo.AddComponent<DroneGaugeSystem>();
@@ -224,6 +229,7 @@ namespace VolcanoBunker.Editor
             workbench.inspectionPivot = inspectionPivot;
             workbench.cameraRestPose = restPose;
             workbench.cameraZoomPose = zoomPose;
+            workbench.vfxLibrary = vfxLibrary;
 
             // 5-E) 뒷벽: 격자형 트로피 진열 선반
             var showcaseGo = new GameObject("TrophyShowcaseWall");
@@ -270,6 +276,7 @@ namespace VolcanoBunker.Editor
             assemblyPad.economyRoot = economyRoot;
             assemblyPad.trophyWall = trophyWall;
             assemblyPad.hologramAnchor = holoAnchor;
+            assemblyPad.vfxLibrary = vfxLibrary;
 
             var bunkerSpawn = new GameObject("BunkerSpawnPoint").transform;
             bunkerSpawn.SetParent(bunkerGo.transform, false);
@@ -309,6 +316,7 @@ namespace VolcanoBunker.Editor
             tileGrid.crustSharedMaterial = matCrust;
             tileGrid.soilSharedMaterial = matSoil;
             tileGrid.crustAlbedoTexture = crustTex;
+            tileGrid.vfxLibrary = vfxLibrary;
 
             var discoveryGo = new GameObject("SubsurfacePartDiscovery");
             discoveryGo.transform.SetParent(exteriorGo.transform, false);
@@ -387,6 +395,7 @@ namespace VolcanoBunker.Editor
             miningTool.tileGrid = tileGrid;
             miningTool.partDiscovery = discovery;
             miningTool.gaugeSystem = gaugeSystem;
+            miningTool.vfxLibrary = vfxLibrary;
 
             var clawCtrl = droneGo.AddComponent<ClawExtractionController>();
             clawCtrl.config = config;
@@ -396,12 +405,14 @@ namespace VolcanoBunker.Editor
             clawCtrl.leftClawPivot = clawPivot;
             clawCtrl.leftPincherA = pincherA;
             clawCtrl.leftPincherB = pincherB;
+            clawCtrl.vfxLibrary = vfxLibrary;
 
             var detectorSys = droneGo.AddComponent<DetectorSystem>();
             detectorSys.config = config;
             detectorSys.eventBus = eventBus;
             detectorSys.stateManager = stateManager;
             detectorSys.partDiscovery = discovery;
+            detectorSys.vfxLibrary = vfxLibrary;
 
             var droneCtrl = droneGo.AddComponent<DroneController>();
             droneCtrl.config = config;

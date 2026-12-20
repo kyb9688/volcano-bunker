@@ -23,6 +23,7 @@ namespace VolcanoBunker.Player
         public Transform leftClawPivot;
         public Transform leftPincherA;
         public Transform leftPincherB;
+        public VolcanoVfxLibrary vfxLibrary;
 
         private ClawExtractionConfigDto _cfg = new ClawExtractionConfigDto();
         private Vector3 _clawRestLocalPos;
@@ -131,7 +132,8 @@ namespace VolcanoBunker.Player
 
             // 2단계: 흙먼지 파티클 버스트 + '뽕!' 효과음 + 위로 뽑혀 올라옴
             ProceduralSfx.PlayClawPop();
-            SpawnDirtDustBurst(startPartPos);
+            if (vfxLibrary != null) vfxLibrary.SpawnRockDust(startPartPos);
+            else SpawnDirtDustBurst(startPartPos);
 
             // 3단계: 0.8초간 공중에서 반짝이며 회전한 뒤 적재함(미복원 파츠 슬롯) 수납
             Vector3 liftedPos = startPartPos + Vector3.up * _cfg.showcaseLiftMeters;

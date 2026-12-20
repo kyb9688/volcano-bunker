@@ -1,3 +1,5 @@
+using LitMotion;
+using LitMotion.Extensions;
 using UnityEngine;
 using VolcanoBunker.Core;
 using VolcanoBunker.Data;
@@ -22,6 +24,7 @@ namespace VolcanoBunker.Player
         public VolcanicTileGrid tileGrid;
         public SubsurfacePartDiscovery partDiscovery;
         public DroneGaugeSystem gaugeSystem;
+        public VolcanoVfxLibrary vfxLibrary;
 
         [Header("Runtime Stats (computed from formulas)")]
         [SerializeField] private int powerLevel = 1;
@@ -40,8 +43,11 @@ namespace VolcanoBunker.Player
         private bool _held;
         private bool _buffered;
         private Quaternion _armRestRot = Quaternion.identity;
+        private MotionHandle _armMotion;
 
         private VolcanicCrustCell _aimedCell;
+        private Vector3 _aimedHitPoint;
+        private Vector3 _aimedHitNormal = Vector3.up;
 
         public float Damage => damage;
         public float CycleDurationSec => cycleDurationSec;
@@ -71,9 +77,20 @@ namespace VolcanoBunker.Player
                 _buffered = false;
                 phase = HammerPhase.Ready;
                 _aimedCell = null;
+                CancelArmMotion();
                 if (toolArmPivot != null) toolArmPivot.localRotation = _armRestRot;
                 eventBus?.PublishStrikeTargetChanged(new StrikeTargetChangedEvent { TargetId = null, Kind = StrikeTargetKind.None });
             }
+        }
+
+        private void OnDisable()
+        {
+            CancelArmMotion();
+        }
+
+        private void CancelArmMotion()
+        {
+            if (_armMotion.IsActive()) _armMotion.Cancel();
         }
 
         public void ApplyUpgradeEffects(UpgradeManager upgrades)
@@ -158,6 +175,7 @@ namespace VolcanoBunker.Player
             phase = HammerPhase.Windup;
             _phaseTimer = 0f;
             _phaseDuration = tl.WindupSec;
+            AnimateArmRotation(-38f, _phaseDuration, Ease.OutQuad);
         }
 
         private void StepTimeline(float dt)
@@ -174,6 +192,7 @@ namespace VolcanoBunker.Player
                     phase = HammerPhase.Strike;
                     _phaseTimer = 0f;
                     _phaseDuration = tl.StrikeSec;
+                    AnimateArmRotation(48f, _phaseDuration, Ease.InExpo);
                     break;
                 case HammerPhase.Strike:
                     var outcome = ExecuteStrikeImpact();
@@ -189,12 +208,14 @@ namespace VolcanoBunker.Player
                         phase = HammerPhase.Recovery;
                         _phaseTimer = 0f;
                         _phaseDuration = outcomeTl.RecoverySec;
+                        AnimateArmRotation(0f, _phaseDuration, Ease.OutBack);
                     }
                     break;
                 case HammerPhase.Hitstop:
                     phase = HammerPhase.Recovery;
                     _phaseTimer = 0f;
                     _phaseDuration = tl.RecoverySec;
+                    AnimateArmRotation(0f, _phaseDuration, Ease.OutBack);
                     break;
                 case HammerPhase.Recovery:
                     phase = HammerPhase.Ready;
@@ -256,6 +277,8 @@ namespace VolcanoBunker.Player
 
         private void PublishHit(RaycastHit hit)
         {
+            _aimedHitPoint = hit.point;
+            _aimedHitNormal = hit.normal;
             if (_aimedCell != null)
             {
                 eventBus?.PublishStrikeTargetChanged(new StrikeTargetChangedEvent
@@ -275,7 +298,8 @@ namespace VolcanoBunker.Player
             if (_aimedCell != null && !_aimedCell.IsCleared)
             {
                 ProceduralSfx.PlayChiselTap();
-                Vector3 impactPos = _aimedCell.transform.position;
+                Vector3 impactPos = _aimedHitPoint != Vector3.zero ? _aimedHitPoint : _aimedCell.transform.position;
+                vfxLibrary?.SpawnImpactSpark(impactPos, _aimedHitNormal);
                 StrikeTargetKind kind = _aimedCell.IsSpecial ? StrikeTargetKind.Special : StrikeTargetKind.Tile;
                 var res = _aimedCell.ApplyDamage(damage, chiselTier);
 
@@ -322,26 +346,18 @@ namespace VolcanoBunker.Player
 
         private void UpdateArmVisual()
         {
-            if (toolArmPivot == null) return;
-            float t = _phaseDuration > 0f ? Mathf.Clamp01(_phaseTimer / _phaseDuration) : 0f;
-            float pitchOffset = 0f;
+            // LitMotion(LMotion)이 toolArmPivot.localRotation을 Ease.InExpo / Ease.OutBack으로 직접 구동한다.
+        }
 
-            switch (phase)
-            {
-                case HammerPhase.Windup:
-                    pitchOffset = Mathf.Lerp(0f, -38f, 1f - Mathf.Pow(1f - t, 3f));
-                    break;
-                case HammerPhase.Strike:
-                    pitchOffset = Mathf.Lerp(-38f, 48f, t * t * t);
-                    break;
-                case HammerPhase.Hitstop:
-                    pitchOffset = 48f;
-                    break;
-                case HammerPhase.Recovery:
-                    pitchOffset = Mathf.Lerp(48f, 0f, t);
-                    break;
-            }
-            toolArmPivot.localRotation = _armRestRot * Quaternion.Euler(pitchOffset, 0f, 0f);
+        private void AnimateArmRotation(float targetPitchDeg, float durationSec, Ease ease)
+        {
+            if (toolArmPivot == null) return;
+            CancelArmMotion();
+            Quaternion targetRot = _armRestRot * Quaternion.Euler(targetPitchDeg, 0f, 0f);
+            float safeDur = Mathf.Max(0.02f, durationSec);
+            _armMotion = LMotion.Create(toolArmPivot.localRotation, targetRot, safeDur)
+                .WithEase(ease)
+                .BindToLocalRotation(toolArmPivot);
         }
     }
 }
