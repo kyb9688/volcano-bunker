@@ -279,28 +279,31 @@ namespace VolcanoBunker.Bunker
             inspectionPivot.localPosition = _pivotBaseLocalPos;
 
             bool isDetector = partId.IsEarlyDetectorPart();
-            PrimitiveType baseShape = isDetector ? PrimitiveType.Cylinder : PrimitiveType.Capsule;
-            _partModel = GameObject.CreatePrimitive(baseShape);
-            _partModel.name = $"Restoring_{partId}";
-            _partModel.transform.SetParent(inspectionPivot, false);
-            _partModel.transform.localScale = isDetector ? new Vector3(0.46f, 0.24f, 0.46f) : new Vector3(0.42f, 0.34f, 0.42f);
-            var baseCol = _partModel.GetComponent<Collider>();
-            if (baseCol != null) Destroy(baseCol);
+            var catalog = config != null ? config.kayKitVisuals : null;
 
-            var baseMr = _partModel.GetComponent<MeshRenderer>();
-            if (baseMr != null)
+            if (catalog != null)
             {
-                Color c = isDetector ? new Color(0.18f, 0.90f, 1.0f) : new Color(0.95f, 0.66f, 0.18f);
-                baseMr.material.color = c;
-                if (baseMr.material.HasProperty("_BaseColor")) baseMr.material.SetColor("_BaseColor", c);
-                if (baseMr.material.HasProperty("_EmissionColor"))
+                var partPrefab = catalog.GetPartPrefab(partId);
+                if (partPrefab != null)
                 {
-                    baseMr.material.EnableKeyword("_EMISSION");
-                    baseMr.material.SetColor("_EmissionColor", c * 0.28f);
+                    _partModel = KayKitVisualCatalog.InstantiateNormalized(
+                        partPrefab, inspectionPivot, Vector3.zero, 0.56f,
+                        catalog.GetDefaultMaterialForPart(partId), true, true);
+                    _partModel.name = $"Restoring_{partId}";
                 }
             }
+            if (_partModel == null)
+            {
+                PrimitiveType baseShape = isDetector ? PrimitiveType.Cylinder : PrimitiveType.Capsule;
+                _partModel = GameObject.CreatePrimitive(baseShape);
+                _partModel.name = $"Restoring_{partId}";
+                _partModel.transform.SetParent(inspectionPivot, false);
+                _partModel.transform.localScale = isDetector ? new Vector3(0.46f, 0.24f, 0.46f) : new Vector3(0.42f, 0.34f, 0.42f);
+                var baseCol = _partModel.GetComponent<Collider>();
+                if (baseCol != null) Destroy(baseCol);
+            }
 
-            // 화산암 껍질 조각 6~10개 피보나치 구면 분포 부착
+            // 화산암 껍질 조각 6~10개 — KayKit rock_A / rock_B (#22252A 차콜 현무암)
             int pieceCount = Random.Range(_cfg.shellPieceCountMin, _cfg.shellPieceCountMax + 1);
             float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
             for (int i = 0; i < pieceCount; i++)
@@ -310,19 +313,31 @@ namespace VolcanoBunker.Bunker
                 float theta = golden * i;
                 Vector3 dir = new Vector3(Mathf.Cos(theta) * r, y, Mathf.Sin(theta) * r);
 
-                var shell = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                shell.name = $"CrustShell_{i}";
+                GameObject shell = new GameObject($"CrustShell_{i}");
                 shell.transform.SetParent(inspectionPivot, false);
-                shell.transform.localPosition = dir * 0.27f;
+                shell.transform.localPosition = dir * 0.25f;
                 shell.transform.localRotation = Random.rotation;
-                shell.transform.localScale = new Vector3(0.22f, 0.18f, 0.16f);
+                var boxCol = shell.AddComponent<BoxCollider>();
+                boxCol.size = Vector3.one * 0.22f;
 
-                var mr = shell.GetComponent<MeshRenderer>();
-                if (mr != null)
+                GameObject rockVisual = null;
+                if (catalog != null)
                 {
-                    Color rock = Color.Lerp(new Color(0.12f, 0.13f, 0.15f), new Color(0.19f, 0.20f, 0.23f), Random.value);
-                    mr.material.color = rock;
-                    if (mr.material.HasProperty("_BaseColor")) mr.material.SetColor("_BaseColor", rock);
+                    var rockPrefab = catalog.GetRockPrefab(i);
+                    if (rockPrefab != null)
+                    {
+                        rockVisual = KayKitVisualCatalog.InstantiateNormalized(
+                            rockPrefab, shell.transform, Vector3.zero, 0.25f,
+                            catalog.charcoalRockMaterial, true, true);
+                    }
+                }
+                if (rockVisual == null)
+                {
+                    var prim = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    prim.transform.SetParent(shell.transform, false);
+                    prim.transform.localScale = new Vector3(0.22f, 0.18f, 0.16f);
+                    var pc = prim.GetComponent<Collider>();
+                    if (pc != null) Destroy(pc);
                 }
 
                 var piece = shell.AddComponent<CrustShellPiece>();
@@ -340,23 +355,32 @@ namespace VolcanoBunker.Bunker
             if (outDir.sqrMagnitude < 0.01f) outDir = Random.onUnitSphere;
 
             // 돌가루 + 파편 비산 연출
-            SpawnShellDebris(pos, outDir);
+            SpawnShellDebris(pos, outDir, config != null ? config.kayKitVisuals : null);
             Destroy(piece.gameObject);
         }
 
-        private static void SpawnShellDebris(Vector3 pos, Vector3 outDir)
+        private static void SpawnShellDebris(Vector3 pos, Vector3 outDir, KayKitVisualCatalog catalog)
         {
             for (int i = 0; i < 4; i++)
             {
-                var p = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                GameObject p = null;
+                if (catalog != null && catalog.GetRockPrefab(i) != null)
+                {
+                    p = KayKitVisualCatalog.InstantiateNormalized(
+                        catalog.GetRockPrefab(i), null, pos, Random.Range(0.06f, 0.11f),
+                        catalog.charcoalRockMaterial, true, true);
+                }
+                if (p == null)
+                {
+                    p = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    p.transform.position = pos;
+                    p.transform.localScale = Vector3.one * Random.Range(0.05f, 0.09f);
+                    var col = p.GetComponent<Collider>();
+                    if (col != null) Destroy(col);
+                    var mr = p.GetComponent<MeshRenderer>();
+                    if (mr != null) mr.material.color = i % 2 == 0 ? new Color(0.133f, 0.145f, 0.165f) : new Color(0.722f, 0.541f, 0.353f);
+                }
                 p.name = "ShellChip";
-                p.transform.position = pos;
-                p.transform.localScale = Vector3.one * Random.Range(0.05f, 0.09f);
-                var col = p.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-                var mr = p.GetComponent<MeshRenderer>();
-                if (mr != null) mr.material.color = i % 2 == 0 ? new Color(0.16f, 0.17f, 0.20f) : new Color(0.68f, 0.56f, 0.42f);
-
                 var debris = p.AddComponent<SimpleBurstParticle>();
                 debris.velocity = (outDir + Random.onUnitSphere * 0.55f).normalized * Random.Range(1.6f, 3.0f);
                 debris.lifetime = 0.55f;

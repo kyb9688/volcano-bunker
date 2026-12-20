@@ -200,33 +200,52 @@ namespace VolcanoBunker.Economy
             GameEventBus bus,
             Transform magnetTarget,
             ChiselOrePickupDto oreParams,
-            ResourceDropConfigDto dropParams)
+            ResourceDropConfigDto dropParams,
+            KayKitVisualCatalog visualCatalog = null)
         {
             var dp = dropParams ?? new ResourceDropConfigDto();
 
-            // KayKit 스타일 둥글고 도톰한 자원 프리미티브 (광종별 실루엣 구분)
-            PrimitiveType shape = (materialType == RawMaterialType.MagmaCrystal || materialType == RawMaterialType.RawObsidian)
-                ? PrimitiveType.Sphere
-                : PrimitiveType.Cube;
-            var go = GameObject.CreatePrimitive(shape);
-            go.name = $"ResourceDrop_{materialType}";
-            go.transform.localScale = shape == PrimitiveType.Sphere
-                ? new Vector3(0.20f, 0.26f, 0.20f)
-                : Vector3.one * 0.19f;
-
-            var col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-
-            var mr = go.GetComponent<MeshRenderer>();
-            if (mr != null)
+            GameObject go = null;
+            if (visualCatalog != null)
             {
-                Color c = GetMaterialColor(materialType);
-                mr.material.color = c;
-                if (mr.material.HasProperty("_BaseColor")) mr.material.SetColor("_BaseColor", c);
-                if (mr.material.HasProperty("_EmissionColor"))
+                var prefab = visualCatalog.GetOreDropPrefab(materialType);
+                if (prefab != null)
                 {
-                    mr.material.EnableKeyword("_EMISSION");
-                    mr.material.SetColor("_EmissionColor", c * 0.35f);
+                    go = new GameObject($"ResourceDrop_{materialType}");
+                    var visual = KayKitVisualCatalog.InstantiateNormalized(
+                        prefab, go.transform, Vector3.zero, 0.24f,
+                        visualCatalog.spaceBaseMaterial, true, true);
+                    if (visual != null)
+                    {
+                        Color c = GetMaterialColor(materialType);
+                        var renderers = visual.GetComponentsInChildren<Renderer>(true);
+                        var mpb = new MaterialPropertyBlock();
+                        mpb.SetColor("_BaseColor", c);
+                        mpb.SetColor("_Color", c);
+                        mpb.SetColor("_EmissionColor", c * 0.40f);
+                        for (int i = 0; i < renderers.Length; i++) renderers[i].SetPropertyBlock(mpb);
+                    }
+                }
+            }
+
+            if (go == null)
+            {
+                PrimitiveType shape = (materialType == RawMaterialType.MagmaCrystal || materialType == RawMaterialType.RawObsidian)
+                    ? PrimitiveType.Sphere
+                    : PrimitiveType.Cube;
+                go = GameObject.CreatePrimitive(shape);
+                go.name = $"ResourceDrop_{materialType}";
+                go.transform.localScale = shape == PrimitiveType.Sphere
+                    ? new Vector3(0.20f, 0.26f, 0.20f)
+                    : Vector3.one * 0.19f;
+                var col = go.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                var mr = go.GetComponent<MeshRenderer>();
+                if (mr != null)
+                {
+                    Color c = GetMaterialColor(materialType);
+                    mr.material.color = c;
+                    if (mr.material.HasProperty("_BaseColor")) mr.material.SetColor("_BaseColor", c);
                 }
             }
 

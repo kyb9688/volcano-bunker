@@ -4,12 +4,154 @@ using UnityEngine;
 namespace VolcanoBunker.Data
 {
     /// <summary>
+    /// 런타임 스폰 오브젝트(파츠, 광석, 드롭, 껍질, 트로피)가 기본 프리미티브 대신
+    /// KayKit 3D 모델과 URP 머티리얼을 쓰도록 연결하는 카탈로그.
+    /// </summary>
+    [Serializable]
+    public class KayKitVisualCatalog
+    {
+        public GameObject[] rockPrefabs = Array.Empty<GameObject>();
+        public GameObject[] oreDropPrefabs = Array.Empty<GameObject>();
+        public GameObject[] detectorPartPrefabs = Array.Empty<GameObject>();
+        public GameObject[] exosuitPartPrefabs = Array.Empty<GameObject>();
+        public GameObject detectorTrophyPrefab;
+        public GameObject exosuitTrophyPrefab;
+
+        public Material spaceBaseMaterial;
+        public Material prototypeMaterial;
+        public Material charcoalRockMaterial;
+        public Material accentOrangeMaterial;
+        public Material accentCyanMaterial;
+        public Material hologramCyanMaterial;
+
+        public GameObject GetRockPrefab(int index)
+        {
+            if (rockPrefabs == null || rockPrefabs.Length == 0) return null;
+            return rockPrefabs[Mathf.Abs(index) % rockPrefabs.Length];
+        }
+
+        public GameObject GetOreDropPrefab(RawMaterialType mat)
+        {
+            if (oreDropPrefabs == null || oreDropPrefabs.Length == 0) return null;
+            return oreDropPrefabs[(int)mat % oreDropPrefabs.Length];
+        }
+
+        public GameObject GetPartPrefab(ExosuitPartId partId)
+        {
+            if (partId.IsEarlyDetectorPart())
+            {
+                if (detectorPartPrefabs != null && detectorPartPrefabs.Length > 0)
+                {
+                    return detectorPartPrefabs[(int)partId % detectorPartPrefabs.Length];
+                }
+            }
+            else if (exosuitPartPrefabs != null && exosuitPartPrefabs.Length > 0)
+            {
+                int idx = (int)partId - GameEnumExtensions.DetectorParts.Length;
+                return exosuitPartPrefabs[Mathf.Abs(idx) % exosuitPartPrefabs.Length];
+            }
+            return GetRockPrefab((int)partId);
+        }
+
+        public Material GetDefaultMaterialForPart(ExosuitPartId partId)
+        {
+            if (partId.IsEarlyDetectorPart())
+            {
+                return accentCyanMaterial != null ? accentCyanMaterial : spaceBaseMaterial;
+            }
+            return accentOrangeMaterial != null ? accentOrangeMaterial : spaceBaseMaterial;
+        }
+
+        /// <summary>
+        /// KayKit 프리팹을 targetMaxSize 크기로 정규화하여 생성하고, 모든 자식 Renderer에 URP 머티리얼을 적용한다.
+        /// (임베디드 Built-in Standard 머티리얼로 인한 핑크 셰이더 방지)
+        /// </summary>
+        public static GameObject InstantiateNormalized(
+            GameObject prefab,
+            Transform parent,
+            Vector3 localPos,
+            float targetMaxSize,
+            Material overrideMaterial = null,
+            bool removeColliders = true,
+            bool centerVertically = true)
+        {
+            if (prefab == null) return null;
+            var go = UnityEngine.Object.Instantiate(prefab, parent);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = Quaternion.identity;
+            go.transform.localScale = Vector3.one;
+
+            if (removeColliders)
+            {
+                var cols = go.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (Application.isPlaying) UnityEngine.Object.Destroy(cols[i]);
+                    else UnityEngine.Object.DestroyImmediate(cols[i]);
+                }
+            }
+
+            if (overrideMaterial != null)
+            {
+                ApplyMaterialRecursive(go, overrideMaterial);
+            }
+
+            var renderers = go.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length > 0)
+            {
+                Bounds b = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+
+                float maxDim = Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z));
+                if (maxDim > 0.0001f && targetMaxSize > 0f)
+                {
+                    float s = targetMaxSize / maxDim;
+                    go.transform.localScale = Vector3.one * s;
+                }
+
+                if (centerVertically)
+                {
+                    b = renderers[0].bounds;
+                    for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+                    Vector3 worldOffset = go.transform.position - b.center;
+                    go.transform.position += worldOffset;
+                }
+            }
+
+            return go;
+        }
+
+        public static void ApplyMaterialRecursive(GameObject root, Material mat)
+        {
+            if (root == null || mat == null) return;
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                var mats = renderers[i].sharedMaterials;
+                if (mats == null || mats.Length == 0)
+                {
+                    renderers[i].sharedMaterial = mat;
+                }
+                else
+                {
+                    var replaced = new Material[mats.Length];
+                    for (int m = 0; m < mats.Length; m++) replaced[m] = mat;
+                    renderers[i].sharedMaterials = replaced;
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// JSON 설정 파일들을 파싱해 런타임에 공급하는 ScriptableObject 단일 설정 진실.
     /// TextAsset 슬롯이 비어 있으면 원본 JSON 기본값으로 안전하게 폴백한다.
     /// </summary>
     [CreateAssetMenu(fileName = "VolcanoGameConfig", menuName = "VolcanoGame/Config")]
     public class VolcanoGameConfigSO : ScriptableObject
     {
+        [Header("KayKit 3D Visual Catalog")]
+        public KayKitVisualCatalog kayKitVisuals = new KayKitVisualCatalog();
+
         [Header("Source JSON TextAssets (Assets/_Game/Data/Configs/)")]
         public TextAsset upgradesJson;
         public TextAsset chiselHarvestJson;

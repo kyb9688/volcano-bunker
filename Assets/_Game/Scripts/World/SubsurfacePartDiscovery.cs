@@ -95,13 +95,34 @@ namespace VolcanoBunker.World
 
         public SubsurfacePartNode SpawnPart(ExosuitPartId partId, bool earlyDetectorPart, Vector3 worldPos)
         {
-            PrimitiveType shape = earlyDetectorPart ? PrimitiveType.Cylinder : PrimitiveType.Capsule;
-            var go = GameObject.CreatePrimitive(shape);
-            go.name = $"BuriedPart_{partId}";
+            var go = new GameObject($"BuriedPart_{partId}");
             go.transform.SetParent(transform, true);
-            go.transform.localScale = earlyDetectorPart
-                ? new Vector3(0.46f, 0.22f, 0.46f)
-                : new Vector3(0.42f, 0.34f, 0.42f);
+            go.transform.position = worldPos;
+            var sphereCol = go.AddComponent<SphereCollider>();
+            sphereCol.radius = 0.28f;
+
+            var visualCatalog = config != null ? config.kayKitVisuals : null;
+            GameObject visual = null;
+            if (visualCatalog != null)
+            {
+                var prefab = visualCatalog.GetPartPrefab(partId);
+                if (prefab != null)
+                {
+                    visual = KayKitVisualCatalog.InstantiateNormalized(
+                        prefab, go.transform, Vector3.zero, earlyDetectorPart ? 0.50f : 0.56f,
+                        visualCatalog.GetDefaultMaterialForPart(partId), true, true);
+                }
+            }
+
+            if (visual == null)
+            {
+                PrimitiveType shape = earlyDetectorPart ? PrimitiveType.Cylinder : PrimitiveType.Capsule;
+                var prim = GameObject.CreatePrimitive(shape);
+                prim.transform.SetParent(go.transform, false);
+                prim.transform.localScale = earlyDetectorPart ? new Vector3(0.46f, 0.22f, 0.46f) : new Vector3(0.42f, 0.34f, 0.42f);
+                var pc = prim.GetComponent<Collider>();
+                if (pc != null) Destroy(pc);
+            }
 
             var node = go.AddComponent<SubsurfacePartNode>();
             node.Initialize(partId, partId.ToDisplayName(), earlyDetectorPart, worldPos, visibleHintBeforeUncover: false);

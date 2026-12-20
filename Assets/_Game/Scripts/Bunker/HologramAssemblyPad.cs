@@ -90,31 +90,42 @@ namespace VolcanoBunker.Bunker
             _blueprintShown = true;
 
             var parts = GameEnumExtensions.GetBlueprintParts(blueprintId);
+            var catalog = config != null ? config.kayKitVisuals : null;
+            Material holoMat = catalog != null ? catalog.hologramCyanMaterial : null;
+            if (holoMat == null)
+            {
+                Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
+                holoMat = new Material(shader);
+                Color cyan = new Color(0.0f, 0.94f, 1.0f, 0.34f);
+                holoMat.color = cyan;
+                if (holoMat.HasProperty("_BaseColor")) holoMat.SetColor("_BaseColor", cyan);
+                if (holoMat.HasProperty("_Surface")) holoMat.SetFloat("_Surface", 1f);
+                holoMat.renderQueue = 3000;
+            }
+
             for (int i = 0; i < parts.Length; i++)
             {
                 var id = parts[i];
                 GetSlotSpec(id, out PrimitiveType shape, out Vector3 localPos, out Vector3 localScale, out _);
 
-                var holoGo = GameObject.CreatePrimitive(shape);
-                holoGo.name = $"HoloSlot_{id}";
-                holoGo.transform.SetParent(hologramAnchor, false);
-                holoGo.transform.localPosition = localPos;
-                holoGo.transform.localScale = localScale;
-                var col = holoGo.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-
-                var mr = holoGo.GetComponent<MeshRenderer>();
-                if (mr != null)
+                GameObject holoGo = null;
+                if (catalog != null && catalog.GetPartPrefab(id) != null)
                 {
-                    Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Standard");
-                    var mat = new Material(shader);
-                    Color cyan = new Color(0.08f, 0.90f, 1.0f, 0.34f);
-                    mat.color = cyan;
-                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", cyan);
-                    if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
-                    mat.renderQueue = 3000;
-                    mr.material = mat;
+                    holoGo = KayKitVisualCatalog.InstantiateNormalized(
+                        catalog.GetPartPrefab(id), hologramAnchor, localPos,
+                        Mathf.Max(localScale.x, Mathf.Max(localScale.y, localScale.z)), holoMat, true, true);
                 }
+                if (holoGo == null)
+                {
+                    holoGo = GameObject.CreatePrimitive(shape);
+                    holoGo.transform.SetParent(hologramAnchor, false);
+                    holoGo.transform.localPosition = localPos;
+                    holoGo.transform.localScale = localScale;
+                    var col = holoGo.GetComponent<Collider>();
+                    if (col != null) Destroy(col);
+                    KayKitVisualCatalog.ApplyMaterialRecursive(holoGo, holoMat);
+                }
+                holoGo.name = $"HoloSlot_{id}";
                 _holoSlots[id] = holoGo;
             }
         }
@@ -124,23 +135,30 @@ namespace VolcanoBunker.Bunker
             _isSnapping = true;
             GetSlotSpec(partId, out PrimitiveType shape, out Vector3 targetLocalPos, out Vector3 targetScale, out Color solidColor);
 
-            var solidGo = GameObject.CreatePrimitive(shape);
-            solidGo.name = $"Assembled_{partId}";
-            solidGo.transform.SetParent(hologramAnchor, false);
-            var col = solidGo.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-
-            var mr = solidGo.GetComponent<MeshRenderer>();
-            if (mr != null)
+            var catalog = config != null ? config.kayKitVisuals : null;
+            GameObject solidGo = null;
+            float maxTargetSize = Mathf.Max(targetScale.x, Mathf.Max(targetScale.y, targetScale.z));
+            if (catalog != null && catalog.GetPartPrefab(partId) != null)
             {
-                mr.material.color = solidColor;
-                if (mr.material.HasProperty("_BaseColor")) mr.material.SetColor("_BaseColor", solidColor);
-                if (mr.material.HasProperty("_EmissionColor"))
+                solidGo = KayKitVisualCatalog.InstantiateNormalized(
+                    catalog.GetPartPrefab(partId), hologramAnchor, targetLocalPos,
+                    maxTargetSize, catalog.GetDefaultMaterialForPart(partId), true, true);
+                targetScale = solidGo.transform.localScale;
+            }
+            if (solidGo == null)
+            {
+                solidGo = GameObject.CreatePrimitive(shape);
+                solidGo.transform.SetParent(hologramAnchor, false);
+                var col = solidGo.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                var mr = solidGo.GetComponent<MeshRenderer>();
+                if (mr != null)
                 {
-                    mr.material.EnableKeyword("_EMISSION");
-                    mr.material.SetColor("_EmissionColor", solidColor * 0.28f);
+                    mr.material.color = solidColor;
+                    if (mr.material.HasProperty("_BaseColor")) mr.material.SetColor("_BaseColor", solidColor);
                 }
             }
+            solidGo.name = $"Assembled_{partId}";
 
             Vector3 startWorld = launchFromPlayerAnchor != null
                 ? launchFromPlayerAnchor.position
