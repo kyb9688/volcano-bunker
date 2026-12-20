@@ -78,12 +78,12 @@ namespace VolcanoBunker.World
             float thickMin = Mathf.Max(0.06f, visualCfg.crustThicknessMinMeters);
             float thickMax = Mathf.Max(thickMin, visualCfg.crustThicknessMaxMeters);
 
-            Color crustMin = ParseHexOrDefault(visualCfg.crustColorMinHex, new Color(0.118f, 0.125f, 0.141f)); // #1E2024
-            Color crustMax = ParseHexOrDefault(visualCfg.crustColorMaxHex, new Color(0.169f, 0.180f, 0.204f)); // #2B2E34
-            Color soilMin = ParseHexOrDefault(visualCfg.soilColorMinHex, new Color(0.722f, 0.541f, 0.353f));   // #B88A5A
-            Color soilMax = ParseHexOrDefault(visualCfg.soilColorMaxHex, new Color(0.776f, 0.612f, 0.427f));   // #C69C6D
+            // 흙(노출 토양): 매끈한 밝은 황토 #B88A5A
+            Color crustMin = new Color(0.118f, 0.129f, 0.149f); // #1E2126
+            Color crustMax = new Color(0.133f, 0.145f, 0.165f); // #22252A
+            Color soilColor = new Color(0.722f, 0.541f, 0.353f); // #B88A5A
 
-            ConfigureMaterials(crustAlbedoTexture != null ? Color.white : crustMax, Color.Lerp(soilMin, soilMax, 0.5f));
+            ConfigureMaterials(crustAlbedoTexture != null ? Color.white : crustMax, soilColor);
 
             float protoHatchClearRadius = 1.6f;
             Vector3 origin = hatchCenter != null ? hatchCenter.position : transform.position;
@@ -148,11 +148,12 @@ namespace VolcanoBunker.World
                     var mr = go.GetComponent<MeshRenderer>();
                     mr.sharedMaterial = crustSharedMaterial;
 
+                    // lava_crust_albedo.png(평균 RGB 53,54,54)와 곱해졌을 때 #22252A 차콜 현무암 톤 유지
                     Color baseTint;
                     if (crustAlbedoTexture != null)
                     {
-                        float shade = Mathf.Lerp(0.82f, 1.22f, (float)rng.NextDouble());
-                        baseTint = new Color(shade * 0.96f, shade * 0.98f, shade * 1.04f);
+                        float shade = Mathf.Lerp(0.60f, 0.88f, (float)rng.NextDouble());
+                        baseTint = new Color(shade * 0.96f, shade * 1.00f, shade * 1.12f);
                     }
                     else
                     {
@@ -162,6 +163,24 @@ namespace VolcanoBunker.World
 
                     var cell = go.AddComponent<VolcanicCrustCell>();
                     cell.Initialize(this, id, gx, gz, zoneId, nodeTypeId, surfaceAfter, canGrowGrass, hp, reqTier, drops, tileColor);
+
+                    // 특수 광맥 타일 위에 KayKit 암석/광물 프롭을 올려 평면 큐브 느낌 제거
+                    if (cell.IsSpecial && config.kayKitVisuals != null)
+                    {
+                        var propPrefab = config.kayKitVisuals.GetRockPrefab(gx + gz * 3);
+                        if (propPrefab != null)
+                        {
+                            var propGo = KayKitVisualCatalog.InstantiateNormalized(
+                                propPrefab, cellContainer,
+                                go.transform.position + Vector3.up * (thickness * 0.5f + 0.08f),
+                                0.28f, config.kayKitVisuals.charcoalRockMaterial, true, true);
+                            if (propGo != null)
+                            {
+                                propGo.transform.localRotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
+                                propGo.transform.SetParent(go.transform, true);
+                            }
+                        }
+                    }
 
                     _cellsById[id] = cell;
                     _allCells.Add(cell);
@@ -303,7 +322,8 @@ namespace VolcanoBunker.World
                     eventBus,
                     economyRoot.droneMagnetTarget,
                     oreParams,
-                    dropParams);
+                    dropParams,
+                    config != null ? config.kayKitVisuals : null);
             }
         }
 

@@ -23,7 +23,7 @@ namespace VolcanoBunker.World
         public float riseDurationSec = 0.45f;
 
         private float _revealElapsed;
-        private MeshRenderer _renderer;
+        private Renderer[] _renderers;
         private Collider _collider;
         private GameObject _pingBeacon;
         private float _pingTimer;
@@ -42,16 +42,22 @@ namespace VolcanoBunker.World
             isCollected = false;
 
             transform.position = worldPos + Vector3.down * 0.18f;
-            _renderer = GetComponent<MeshRenderer>();
+            _renderers = GetComponentsInChildren<Renderer>(true);
             _collider = GetComponent<Collider>();
 
-            // 탐지기 완성 이후 파츠는 물론 초반 파츠도 돌 아래 완전 매몰(Renderer 비활성화) — 돌을 걷어내거나 소나로만 확인
-            if (_renderer != null) _renderer.enabled = visibleHintBeforeUncover;
+            SetRenderersVisible(visibleHintBeforeUncover);
             if (_collider != null) _collider.enabled = false;
 
-            Color c = earlyPart ? new Color(0.20f, 0.88f, 1.0f) : new Color(0.95f, 0.68f, 0.20f);
-            SetColor(c);
             CreatePingBeacon();
+        }
+
+        private void SetRenderersVisible(bool visible)
+        {
+            if (_renderers == null || _renderers.Length == 0) _renderers = GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                if (_renderers[i] != null) _renderers[i].enabled = visible;
+            }
         }
 
         private void CreatePingBeacon()
@@ -86,7 +92,7 @@ namespace VolcanoBunker.World
             if (isExposedForClaw || isBeingExtracted || isCollected) return false;
             isExposedForClaw = true;
             _revealElapsed = 0f;
-            if (_renderer != null) _renderer.enabled = true;
+            SetRenderersVisible(true);
             if (_collider != null) _collider.enabled = true;
             if (_pingBeacon != null) _pingBeacon.SetActive(false);
             _pingTimer = 0f;
@@ -109,7 +115,7 @@ namespace VolcanoBunker.World
         {
             isBeingExtracted = true;
             if (_collider != null) _collider.enabled = false;
-            if (_renderer != null) _renderer.enabled = true;
+            SetRenderersVisible(true);
             if (_pingBeacon != null) _pingBeacon.SetActive(false);
         }
 
@@ -120,7 +126,7 @@ namespace VolcanoBunker.World
             isBeingExtracted = false;
             isExposedForClaw = false;
             if (_collider != null) _collider.enabled = false;
-            if (_renderer != null) _renderer.enabled = false;
+            SetRenderersVisible(false);
             if (_pingBeacon != null) _pingBeacon.SetActive(false);
             gameObject.SetActive(false);
         }
@@ -147,21 +153,6 @@ namespace VolcanoBunker.World
                 if (_pingTimer <= 0f)
                 {
                     _pingBeacon.SetActive(false);
-                }
-            }
-        }
-
-        private void SetColor(Color c)
-        {
-            if (_renderer == null) _renderer = GetComponent<MeshRenderer>();
-            if (_renderer != null)
-            {
-                _renderer.material.color = c;
-                if (_renderer.material.HasProperty("_BaseColor")) _renderer.material.SetColor("_BaseColor", c);
-                if (_renderer.material.HasProperty("_EmissionColor"))
-                {
-                    _renderer.material.EnableKeyword("_EMISSION");
-                    _renderer.material.SetColor("_EmissionColor", c * 0.35f);
                 }
             }
         }
