@@ -50,17 +50,27 @@ jobs:
 
       - name: Auto-generate .alf activation file (when license secret is missing)
         if: steps.check_license.outputs.has_license == 'false'
-        id: getManualLicenseFile
-        uses: game-ci/unity-request-activation-file@v2
-        with:
-          unityVersion: 2022.3.40f1
+        id: gen_alf
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            unityci/editor:ubuntu-2022.3.40f1-webgl-3 \
+            bash -c "unity-editor -batchmode -nographics -logFile /dev/stdout -quit -createManualActivationFile || true"
+          ALF_FILE=$(ls Unity_v*.alf | head -n 1)
+          if [ -z "$ALF_FILE" ]; then
+            echo "ERROR: Failed to generate .alf file"
+            exit 1
+          fi
+          echo "Generated: $ALF_FILE"
+          echo "alf_path=$ALF_FILE" >> "$GITHUB_OUTPUT"
 
       - name: Upload .alf file as artifact
         if: steps.check_license.outputs.has_license == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: unity-activation-file
-          path: ${{ steps.getManualLicenseFile.outputs.filePath }}
+          path: ${{ steps.gen_alf.outputs.alf_path }}
 
       - name: Cache Unity Library
         if: steps.check_license.outputs.has_license == 'true'
